@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "screening-assistant"
+version = "0.2.0"
+description = "LLM agent (via MCP) that screens scientific articles against project criteria and writes the results to Excel."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.0",
+    "openai>=1.40",
+    "anthropic>=2.20",
+    "pymupdf>=1.24",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "rapidfuzz>=3.6",
+    "openpyxl>=3.1",
+    "typer>=0.12",
+    "rich>=13.7",
+    "httpx2>=2.18"
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-cov>=5.0", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+screening-assistant = "screening_assistant.cli.app:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["screening_assistant"]
+
+[tool.ruff]
+line-length = 120
+src = [".", "tests"]
+
+[tool.ruff.format]
+quote-style = "preserve"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "PTH", "UP", "B"]
+ignore = ["G004", "Q000", "Q001", "Q002", "Q003", "B008"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["screening_assistant"]
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+allow_redefinition = true
+
+[[tool.mypy.overrides]]
+module = ["pymupdf", "pymupdf.*", "openpyxl", "openpyxl.*", "rapidfuzz", "rapidfuzz.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "--cov=screening_assistant", "--cov-report=term-missing", "--cov-fail-under=80"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: tests using real files, the real MCP server or real PDFs",
+    "e2e: full screening runs (fake LLM, real MCP server, real Excel output)",
+    "slow: tests taking more than ~1s (e.g. MCP server subprocess)"
+]
+filterwarnings = [
+    "error"
+]
