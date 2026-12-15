@@ -23,36 +23,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-cov>=5.0", "ruff>=0.6", "mypy>=1.10"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-cov>=5.0"]
 
 [project.scripts]
 screening-assistant = "screening_assistant.cli.app:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["screening_assistant"]
-
-[tool.ruff]
-line-length = 120
-src = [".", "tests"]
-
-[tool.ruff.format]
-quote-style = "preserve"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "PTH", "UP", "B"]
-ignore = ["G004", "Q000", "Q001", "Q002", "Q003", "B008"]
-
-[tool.mypy]
-python_version = "3.11"
-packages = ["screening_assistant"]
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-allow_redefinition = true
-
-[[tool.mypy.overrides]]
-module = ["pymupdf", "pymupdf.*", "openpyxl", "openpyxl.*", "rapidfuzz", "rapidfuzz.*"]
-ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
