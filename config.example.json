@@ -1,0 +1,64 @@
+{
+  "articles_dir": "./articles",
+  "output_file": "./output/screening.xlsx",
+  "output_language": "en",
+  "strip_references": true,
+  "input": {
+    "recursive": false
+  },
+
+  "llm": {
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "max_output_tokens": 32000,
+    "price_per_million_input": 4.0,
+    "price_per_million_output": 20.0
+  },
+
+  "agent": {
+    "max_steps": 15,
+    "max_quote_fix_rounds": 2,
+    "quote_match_threshold": 90
+  },
+
+  "source_check": {
+    "enabled": true,
+    "scopus_api_key": "",
+    "require_peer_reviewed": true,
+    "min_citescore_percentile": null,
+    "reject_unknown": false
+  },
+
+  "project": {
+    "topic": "Short name of the topic of your literature review",
+    "description": "Two to five sentences for the model: what the review is about, which kinds of studies are wanted and what the extracted information will be used for. State what is in scope even if it looks unusual, and what is only of secondary interest.",
+    "inclusion_criteria": [
+      "The article addresses the topic of the review directly (not only in passing)",
+      "The article reports its own results (empirical study, evaluation, or a new method with experiments)"
+    ],
+    "exclusion_criteria": [
+      "Editorials, opinion pieces or commentaries without own results",
+      "The topic is mentioned only as background or as future work"
+    ]
+  },
+
+  "columns": [
+    {
+      "name": "Domain_Task",
+      "instruction": "What is the application domain and the concrete task or problem studied (e.g. the decision, prediction or process being supported)? Who are the intended users or stakeholders?"
+    },
+    {
+      "name": "Dataset",
+      "instruction": "What data was used: source, setting, time period, size (number of records / participants / samples), data types, and whether it is public or private?"
+    },
+    {
+      "name": "Limitations",
+      "instruction": "What limitations of the study, data or methods do the authors themselves report?"
+    },
+    {
+      "name": "Future_Work",
+      "instruction": "What future work, open questions or next steps do the authors themselves propose? List each direction concisely; report only what the authors state, not your own suggestions."
+    }
+  ]
+}
