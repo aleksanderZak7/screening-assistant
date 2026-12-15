@@ -47,16 +47,19 @@ def format_quotes(quotes: tuple[Quote, ...], labels: Labels) -> str:
     return _truncate('\n'.join(lines))
 
 
-def format_abstract(abstract: Quote | None, labels: Labels) -> str:
-    """The verbatim abstract, prefixed with a warning when it does not match the article text."""
-    if abstract is None:
+def format_verbatim(text: Quote | None, labels: Labels) -> str:
+    """A field copied from the article (abstract, keywords), with a warning when it does not match the text."""
+    if text is None:
         return ''
-    prefix: str = f"{labels.unverified}:\n" if abstract.is_verified is False else ''
-    return _truncate(prefix + abstract.text.strip())
+    prefix: str = f"{labels.unverified}:\n" if text.is_verified is False else ''
+    return _truncate(prefix + text.text.strip())
 
 
 def build_headers(config: AppConfig, labels: Labels) -> list[str]:
-    headers: list[str] = [labels.title, labels.abstract, labels.publisher, labels.year, labels.doi, labels.summary]
+    headers: list[str] = [
+        labels.title, labels.abstract, labels.keywords, labels.agent_keywords,
+        labels.publisher, labels.year, labels.doi, labels.summary
+    ]
     if config.source_check.enabled:
         headers.extend(
             [labels.source_type, labels.source_venue, labels.peer_review, labels.citescore, labels.subject_ranks]
@@ -125,15 +128,20 @@ def build_row(result: ArticleResult, config: AppConfig, labels: Labels) -> list[
             str(source.year) if source and source.year else '',
             source.doi or '' if source else ''
         ]
-    abstract: str = format_abstract(assessment.abstract, labels) if assessment else ''
+    abstract: str = format_verbatim(assessment.abstract, labels) if assessment else ''
+    keywords: str = format_verbatim(assessment.keywords, labels) if assessment else ''
+    agent_keywords: str = '; '.join(assessment.agent_keywords) if assessment else ''
+    
     summary: str = _truncate(assessment.summary) if assessment else ''
-    row: list[CellValue] = [result_title(result), abstract, *identity, summary]
+    row: list[CellValue] = [result_title(result), abstract, keywords, agent_keywords, *identity, summary]
+    
     if config.source_check.enabled:
         row.extend(_source_cells(source, labels))
     for column in config.columns:
         value: ColumnValue | None = assessment.columns.get(column.name) if assessment else None
         row.append(_truncate(value.description) if value else '')
         row.append(format_quotes(value.quotes, labels) if value else '')
+        
     row.extend(
         [
             _truncate(_rationale(assessment, source_rejection(result, config), labels)),
@@ -243,15 +251,18 @@ def write_workbook(output_file: Path, results: list[ArticleResult], config: AppC
     workbook = Workbook()
     accepted_sheet: Worksheet = workbook.active # type: ignore
     accepted_sheet.title = ACCEPTED_SHEET
+    
     fill_results_sheet(
         accepted_sheet, [r for r in ordered if is_accepted(r, config)], config, labels
     )
+    
     fill_results_sheet(
         workbook.create_sheet(REJECTED_SHEET),
         [r for r in ordered if not is_accepted(r, config)],
         config,
         labels
     )
+    
     fill_run_info_sheet(workbook.create_sheet(RUN_INFO_SHEET), config, run, results)
     output_file.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_file)

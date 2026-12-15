@@ -36,6 +36,8 @@ class ColumnValue(FrozenModel):
 class Assessment(FrozenModel):
     title: str
     abstract: Quote | None = None
+    keywords: Quote | None = None
+    agent_keywords: tuple[str, ...] = ()
     publisher: str
     year: str | None = None
     doi: str | None = None
@@ -46,15 +48,25 @@ class Assessment(FrozenModel):
     confidence: Confidence
     columns: dict[str, ColumnValue] = Field(default_factory=dict)
 
-    @field_validator("abstract", mode="before")
+    @field_validator("abstract", "keywords", mode="before")
     @classmethod
-    def _abstract_from_text(cls, value: Any) -> Any:
-        """Accept a plain string as well as {text, page}; an empty abstract means none."""
+    def _verbatim_from_text(cls, value: Any) -> Any:
+        """Accept a plain string as well as {text, page}; an empty text means none."""
         if isinstance(value, str):
             return {"text": value} if value.strip() else None
         if isinstance(value, dict) and not str(value.get("text") or '').strip():
             return None
         return value
+
+    @field_validator("agent_keywords", mode="after")
+    @classmethod
+    def _clean_keywords(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        for keyword in value:
+            stripped: str = keyword.strip()
+            if stripped and stripped.lower() not in (seen.lower() for seen in cleaned):
+                cleaned.append(stripped)
+        return tuple(cleaned)
 
     def all_quotes(self) -> list[Quote]:
         """Every quote of the assessment: decision quotes first, then column quotes."""

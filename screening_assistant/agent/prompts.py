@@ -81,6 +81,12 @@ character, the same rules as quotes but complete, not shortened), with the page 
 headings printed inside a structured abstract (e.g. "Background:"). If the abstract is interrupted by \
 unrelated text (page header, footnote, figure, journal box), mark that gap with "[...]". It is verified \
 against the article text. Use null only when the article has no abstract.
+- `keywords`: the article's own keyword list ("Keywords", "Index Terms", "Key words") copied VERBATIM \
+as `text`, without the label itself and with the separators as printed, plus its page. Use null when the \
+article lists no keywords; never make them up here. It is verified against the article text.
+- `agent_keywords`: 5-10 keywords YOU choose from the article's content, in the article's language, \
+useful for searching and grouping the literature: the specific methods (incl. explainability approaches), \
+models, application domain, task, data and population. Prefer established terms; one keyword per item.
 
 Read the whole article, including tables and figures. You may check a quote with `verify_quote` before \
 submitting. When finished, call `{SUBMIT_TOOL_NAME}` exactly once with the complete assessment. If it is returned with \
@@ -134,6 +140,20 @@ def build_submit_tool(config: AppConfig) -> ToolDefinition:
                 },
                 "required": ["text", "page"]
             },
+            "keywords": {
+                "type": ["object", "null"],
+                "description": "The article's own keywords copied verbatim; null when it lists none.",
+                "properties": {
+                    "text": {"type": "string", "description": "Keywords as printed, without the label."},
+                    "page": {"type": "integer", "description": "Page number in the original article."}
+                },
+                "required": ["text", "page"]
+            },
+            "agent_keywords": {
+                "type": "array",
+                "description": "5-10 keywords you choose from the article's content.",
+                "items": {"type": "string"}
+            },
             "decision": {"type": "string", "enum": ["accepted", "rejected"]},
             "decision_rationale": {"type": "string"},
             "decision_quotes": _quote_array_schema("Verbatim quotes supporting the decision."),
@@ -151,6 +171,8 @@ def build_submit_tool(config: AppConfig) -> ToolDefinition:
             "doi",
             "summary",
             "abstract",
+            "keywords",
+            "agent_keywords",
             "decision",
             "decision_rationale",
             "decision_quotes",

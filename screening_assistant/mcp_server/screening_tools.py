@@ -116,7 +116,9 @@ def _submit_description(config: AppConfig) -> str:
     return (
         "Submit the complete, final assessment of one article. Quotes are verified against the article text; "
         "if the reply says the assessment was not accepted, fix it and submit again. `abstract` is the "
-        "article's complete abstract copied verbatim with its page (null only when there is none).\n"
+        "article's complete abstract copied verbatim with its page (null only when there is none); "
+        "`keywords` the article's own keyword list copied verbatim (null when it has none); "
+        "`agent_keywords` 5-10 keywords you choose from the article's content.\n"
         f"`columns` must contain exactly these keys, each with a description and verbatim quotes:\n{columns}"
     )
 
@@ -141,7 +143,8 @@ def register_screening_tools(server: MCPServer, store: ArticleStore, config: App
     async def submit_assessment(article_id: str, title: str, publisher: str, summary: str, decision: Decision, 
                                 decision_rationale: str, decision_quotes: list[QuoteInput], confidence: Confidence, 
                                 columns: dict[str, ColumnInput], year: str | None = None, doi: str | None = None,
-                                abstract: QuoteInput | None = None) -> SubmissionOutcome:
+                                abstract: QuoteInput | None = None, keywords: QuoteInput | None = None, 
+                                agent_keywords: list[str] | None = None) -> SubmissionOutcome:
         payload: dict[str, object] = {
             "title": title,
             "publisher": publisher,
@@ -149,6 +152,8 @@ def register_screening_tools(server: MCPServer, store: ArticleStore, config: App
             "doi": doi,
             "summary": summary,
             "abstract": abstract.model_dump() if abstract is not None else None,
+            "keywords": keywords.model_dump() if keywords is not None else None,
+            "agent_keywords": agent_keywords or [],
             "decision": decision.value,
             "decision_rationale": decision_rationale,
             "decision_quotes": [quote.model_dump() for quote in decision_quotes],
