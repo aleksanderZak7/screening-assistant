@@ -10,6 +10,9 @@ from screening_assistant.core.errors import DocumentError
 from screening_assistant.documents.references import LinePosition, ReferenceSpan, locate_references
 
 TEXT_BLOCK_TYPE: int = 0
+# Only text lines are needed; without this flag PyMuPDF also extracts every image, which can take seconds
+# on pages built from thousands of small images.
+TEXT_ONLY_FLAGS: int = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
 WHITE: tuple[float, float, float] = (1.0, 1.0, 1.0)
 # Line boxes include ascender/descender space; shrinking avoids touching characters of neighbouring lines.
 LINE_BOX_INSET: float = 0.5
@@ -30,7 +33,7 @@ class PdfLine:
 
 def _read_lines(page: Any) -> list[PdfLine]:
     lines: list[PdfLine] = []
-    for block in page.get_text("dict")["blocks"]:
+    for block in page.get_text("dict", flags=TEXT_ONLY_FLAGS)["blocks"]:
         if block.get("type") != TEXT_BLOCK_TYPE:
             continue
         
