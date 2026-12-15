@@ -17,6 +17,7 @@ from screening_assistant.domain.source import (
 @dataclass(frozen=True)
 class Labels:
     title: str
+    abstract: str
     publisher: str
     year: str
     doi: str
@@ -73,6 +74,7 @@ class Labels:
 
 POLISH = Labels(
     title="Tytuł",
+    abstract="Abstrakt",
     publisher="Wydawnictwo",
     year="Rok",
     doi="DOI",
@@ -89,6 +91,7 @@ POLISH = Labels(
     flag_texts={
         FlagCode.NO_TEXT_LAYER: "Brak warstwy tekstu (skan) - cytatów nie da się zweryfikować",
         FlagCode.UNVERIFIED_QUOTES: "Niezweryfikowane cytaty",
+        FlagCode.UNVERIFIED_ABSTRACT: "Abstrakt niezgodny z tekstem PDF",
         FlagCode.MISSING_QUOTE: "Brak cytatu",
         FlagCode.LOW_CONFIDENCE: "Niska pewność decyzji",
         FlagCode.SOURCE_RETRACTED: "Artykuł wycofany (retraction)",
@@ -128,6 +131,7 @@ POLISH = Labels(
 
 ENGLISH = Labels(
     title="Title",
+    abstract="Abstract",
     publisher="Publisher",
     year="Year",
     doi="DOI",
@@ -144,6 +148,7 @@ ENGLISH = Labels(
     flag_texts={
         FlagCode.NO_TEXT_LAYER: "No text layer (scan) - quotes cannot be verified",
         FlagCode.UNVERIFIED_QUOTES: "Unverified quotes",
+        FlagCode.UNVERIFIED_ABSTRACT: "Abstract does not match the PDF text",
         FlagCode.MISSING_QUOTE: "Missing quote",
         FlagCode.LOW_CONFIDENCE: "Low decision confidence",
         FlagCode.SOURCE_RETRACTED: "Article retracted",

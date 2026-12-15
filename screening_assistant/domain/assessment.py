@@ -1,8 +1,9 @@
 """The assessment the agent submits for one article."""
 
 from enum import StrEnum
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Decision(StrEnum):
@@ -34,6 +35,7 @@ class ColumnValue(FrozenModel):
 
 class Assessment(FrozenModel):
     title: str
+    abstract: Quote | None = None
     publisher: str
     year: str | None = None
     doi: str | None = None
@@ -43,6 +45,16 @@ class Assessment(FrozenModel):
     decision_quotes: tuple[Quote, ...] = ()
     confidence: Confidence
     columns: dict[str, ColumnValue] = Field(default_factory=dict)
+
+    @field_validator("abstract", mode="before")
+    @classmethod
+    def _abstract_from_text(cls, value: Any) -> Any:
+        """Accept a plain string as well as {text, page}; an empty abstract means none."""
+        if isinstance(value, str):
+            return {"text": value} if value.strip() else None
+        if isinstance(value, dict) and not str(value.get("text") or '').strip():
+            return None
+        return value
 
     def all_quotes(self) -> list[Quote]:
         """Every quote of the assessment: decision quotes first, then column quotes."""

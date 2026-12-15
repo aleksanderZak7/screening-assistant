@@ -12,6 +12,8 @@ from screening_assistant.domain.article import QuoteVerification
 from screening_assistant.domain.assessment import Assessment, ColumnValue, Confidence, Quote
 from screening_assistant.domain.result import Flag, FlagCode
 
+ABSTRACT_PREVIEW_CHARS: int = 120
+
 
 class QuoteVerifier(Protocol):
     async def verify_quote(self, article_id: str, quote: str) -> QuoteVerification: ...
@@ -76,6 +78,7 @@ class SubmissionReviewer:
         missing_quote_problems: list[str] = self._find_missing_quotes(parsed.decision_quotes, columns)
 
         decision_quotes, decision_problems = await self._verify_all(article_id, parsed.decision_quotes, "decision")
+        abstract, abstract_problems = await self._verify_abstract(article_id, parsed.abstract)
         verified_columns: dict[str, ColumnValue] = {}
         column_problems: list[str] = []
         
@@ -85,12 +88,12 @@ class SubmissionReviewer:
             column_problems.extend(quote_problems)
 
         assessment: Assessment = parsed.model_copy(
-            update={"decision_quotes": decision_quotes, "columns": verified_columns}
+            update={"abstract": abstract, "decision_quotes": decision_quotes, "columns": verified_columns}
         )
         return SubmissionReview(
             assessment=assessment,
             problems=problems,
-            quote_problems=(*missing_quote_problems, *decision_problems, *column_problems)
+            quote_problems=(*missing_quote_problems, *abstract_problems, *decision_problems, *column_problems)
         )
 
     def _canonical_columns(self, submitted: dict[str, ColumnValue]) -> tuple[dict[str, ColumnValue], list[str]]:
@@ -123,6 +126,21 @@ class SubmissionReviewer:
             and not value.quotes
             and not is_not_stated(value.description, self.config.output_language)
         )
+
+    async def _verify_abstract(self, article_id: str,
+                               abstract: Quote | None) -> tuple[Quote | None, list[str]]:
+        if abstract is None:
+            return None, []
+        verified, _ = await self._verify_all(article_id, (abstract,), "abstract")
+        checked: Quote = verified[0]
+        if checked.is_verified is not False:
+            return checked, []
+        start: str = abstract.text.strip()[:ABSTRACT_PREVIEW_CHARS]
+        problem: str = (
+            f"[abstract] starting \"{start}...\" (match score {checked.match_score}) - copy the abstract "
+            "exactly as printed and mark text inserted into it by the layout with [...]"
+        )
+        return checked, [problem]
 
     async def _verify_all(self, article_id: str, quotes: tuple[Quote, ...], label: str) -> tuple[tuple[Quote, ...], list[str]]:
         verified: list[Quote] = []
@@ -157,7 +175,10 @@ def collect_flags(config: AppConfig, reviewer: SubmissionReviewer, assessment: A
     if not has_text:
         flags.append(Flag(code=FlagCode.NO_TEXT_LAYER))
         
+    if assessment.abstract is not None and assessment.abstract.is_verified is False:
+        flags.append(Flag(code=FlagCode.UNVERIFIED_ABSTRACT))
     unverified_count: int = sum(1 for quote in assessment.all_quotes() if quote.is_verified is False)
+    
     if unverified_count:
         flags.append(Flag(code=FlagCode.UNVERIFIED_QUOTES, detail=str(unverified_count)))
         

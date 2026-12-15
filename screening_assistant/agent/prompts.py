@@ -76,6 +76,11 @@ under the criteria, otherwise "rejected". Justify it in `decision_rationale` wit
 - `title`, `publisher` (journal / conference / publisher), `year`, `doi`: take them from the article itself; \
 use null when they cannot be found.
 - `summary`: 3-5 sentences on the article's aim, method and main findings.
+- `abstract`: the article's own abstract copied VERBATIM as `text` (original language, character for \
+character, the same rules as quotes but complete, not shortened), with the page where it starts. Keep \
+headings printed inside a structured abstract (e.g. "Background:"). If the abstract is interrupted by \
+unrelated text (page header, footnote, figure, journal box), mark that gap with "[...]". It is verified \
+against the article text. Use null only when the article has no abstract.
 
 Read the whole article, including tables and figures. You may check a quote with `verify_quote` before \
 submitting. When finished, call `{SUBMIT_TOOL_NAME}` exactly once with the complete assessment. If it is returned with \
@@ -120,6 +125,15 @@ def build_submit_tool(config: AppConfig) -> ToolDefinition:
             "year": {"type": ["string", "null"]},
             "doi": {"type": ["string", "null"]},
             "summary": {"type": "string"},
+            "abstract": {
+                "type": ["object", "null"],
+                "description": "The article's abstract copied verbatim; null when it has none.",
+                "properties": {
+                    "text": {"type": "string", "description": "Complete verbatim abstract."},
+                    "page": {"type": "integer", "description": "Page number in the original article."}
+                },
+                "required": ["text", "page"]
+            },
             "decision": {"type": "string", "enum": ["accepted", "rejected"]},
             "decision_rationale": {"type": "string"},
             "decision_quotes": _quote_array_schema("Verbatim quotes supporting the decision."),
@@ -136,6 +150,7 @@ def build_submit_tool(config: AppConfig) -> ToolDefinition:
             "year",
             "doi",
             "summary",
+            "abstract",
             "decision",
             "decision_rationale",
             "decision_quotes",
@@ -189,9 +204,8 @@ def build_article_message(info: ArticleInfo, pdf: ArticlePdf) -> list[dict[str, 
     if pdf.references_removed:
         lines.append("The reference list has been removed.")
     if not info.has_text:
-        lines.append(
-            "The PDF has no text layer (scanned); quotes cannot be verified automatically - copy them carefully."
-        )
+        lines.append("The PDF has no text layer (scanned); quotes cannot be verified automatically - copy them carefully.")
+        
     return [
         {"type": "text", "text": '\n'.join(lines)},
         {

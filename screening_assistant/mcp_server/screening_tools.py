@@ -115,7 +115,8 @@ def _submit_description(config: AppConfig) -> str:
     columns: str = '\n'.join(f"- \"{column.name}\": {column.instruction}" for column in config.columns)
     return (
         "Submit the complete, final assessment of one article. Quotes are verified against the article text; "
-        "if the reply says the assessment was not accepted, fix it and submit again.\n"
+        "if the reply says the assessment was not accepted, fix it and submit again. `abstract` is the "
+        "article's complete abstract copied verbatim with its page (null only when there is none).\n"
         f"`columns` must contain exactly these keys, each with a description and verbatim quotes:\n{columns}"
     )
 
@@ -139,13 +140,15 @@ def register_screening_tools(server: MCPServer, store: ArticleStore, config: App
     @server.tool(name=SUBMIT_TOOL_NAME, description=_submit_description(config))
     async def submit_assessment(article_id: str, title: str, publisher: str, summary: str, decision: Decision, 
                                 decision_rationale: str, decision_quotes: list[QuoteInput], confidence: Confidence, 
-                                columns: dict[str, ColumnInput], year: str | None = None, doi: str | None = None) -> SubmissionOutcome:
+                                columns: dict[str, ColumnInput], year: str | None = None, doi: str | None = None,
+                                abstract: QuoteInput | None = None) -> SubmissionOutcome:
         payload: dict[str, object] = {
             "title": title,
             "publisher": publisher,
             "year": year,
             "doi": doi,
             "summary": summary,
+            "abstract": abstract.model_dump() if abstract is not None else None,
             "decision": decision.value,
             "decision_rationale": decision_rationale,
             "decision_quotes": [quote.model_dump() for quote in decision_quotes],

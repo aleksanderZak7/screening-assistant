@@ -13,6 +13,7 @@ from screening_assistant.domain.source import SourceInfo, SourceRejection
 class FlagCode(StrEnum):
     NO_TEXT_LAYER = "no_text_layer"
     UNVERIFIED_QUOTES = "unverified_quotes"
+    UNVERIFIED_ABSTRACT = "unverified_abstract"
     MISSING_QUOTE = "missing_quote"
     LOW_CONFIDENCE = "low_confidence"
     SOURCE_RETRACTED = "source_retracted"

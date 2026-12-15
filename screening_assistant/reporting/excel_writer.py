@@ -47,8 +47,16 @@ def format_quotes(quotes: tuple[Quote, ...], labels: Labels) -> str:
     return _truncate('\n'.join(lines))
 
 
+def format_abstract(abstract: Quote | None, labels: Labels) -> str:
+    """The verbatim abstract, prefixed with a warning when it does not match the article text."""
+    if abstract is None:
+        return ''
+    prefix: str = f"{labels.unverified}:\n" if abstract.is_verified is False else ''
+    return _truncate(prefix + abstract.text.strip())
+
+
 def build_headers(config: AppConfig, labels: Labels) -> list[str]:
-    headers: list[str] = [labels.title, labels.publisher, labels.year, labels.doi, labels.summary]
+    headers: list[str] = [labels.title, labels.abstract, labels.publisher, labels.year, labels.doi, labels.summary]
     if config.source_check.enabled:
         headers.extend(
             [labels.source_type, labels.source_venue, labels.peer_review, labels.citescore, labels.subject_ranks]
@@ -117,7 +125,9 @@ def build_row(result: ArticleResult, config: AppConfig, labels: Labels) -> list[
             str(source.year) if source and source.year else '',
             source.doi or '' if source else ''
         ]
-    row: list[CellValue] = [result_title(result), *identity, _truncate(assessment.summary if assessment else '')]
+    abstract: str = format_abstract(assessment.abstract, labels) if assessment else ''
+    summary: str = _truncate(assessment.summary) if assessment else ''
+    row: list[CellValue] = [result_title(result), abstract, *identity, summary]
     if config.source_check.enabled:
         row.extend(_source_cells(source, labels))
     for column in config.columns:
@@ -137,7 +147,7 @@ def build_row(result: ArticleResult, config: AppConfig, labels: Labels) -> list[
 
 
 def _column_width(header: str, labels: Labels) -> int:
-    if header.endswith(labels.quotes_suffix) or header == labels.decision_quotes:
+    if header.endswith(labels.quotes_suffix) or header in (labels.decision_quotes, labels.abstract):
         return WIDE_COLUMN_WIDTH
     if header in (labels.year, labels.doi, labels.confidence, labels.citescore, labels.source_type):
         return NARROW_COLUMN_WIDTH
