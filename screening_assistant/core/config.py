@@ -113,6 +113,25 @@ class AgentConfig(StrictModel):
     quote_match_threshold: float = Field(default=DEFAULT_QUOTE_THRESHOLD, ge=0, le=100)
 
 
+class SourceCheckConfig(StrictModel):
+    """Checking where an article was published (Crossref, Scopus) and optionally filtering on it."""
+
+    enabled: bool = False
+    require_peer_reviewed: bool = False
+    min_citescore_percentile: float | None = Field(default=None, ge=0, le=100)
+    reject_unknown: bool = False
+    scopus_api_key: str | None = None
+    crossref_mailto: str | None = None
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+    def resolve_scopus_api_key(self, environment: EnvironmentSettings | None = None) -> str | None:
+        """The Scopus key from config.json, or SCOPUS_API_KEY from the environment / .env - None when neither is set."""
+        if self.scopus_api_key and self.scopus_api_key.strip():
+            return self.scopus_api_key.strip()
+        settings: EnvironmentSettings = environment if environment is not None else EnvironmentSettings()
+        return settings.scopus_api_key or None
+
+
 class AppConfig(StrictModel):
     articles_dir: Path
     output_file: Path
@@ -124,6 +143,7 @@ class AppConfig(StrictModel):
     project: ProjectConfig
     columns: tuple[ColumnConfig, ...]
     agent: AgentConfig = Field(default_factory=AgentConfig)
+    source_check: SourceCheckConfig = Field(default_factory=SourceCheckConfig)
 
     @field_validator("output_file")
     @classmethod
@@ -179,6 +199,7 @@ def load_config(config_path: Path) -> AppConfig:
 
     base_dir: Path = config_path.resolve().parent
     cache_dir: Path | None = _resolve_relative(config.cache_dir, base_dir) if config.cache_dir else None
+    
     return config.model_copy(
         update={
             "articles_dir": _resolve_relative(config.articles_dir, base_dir),

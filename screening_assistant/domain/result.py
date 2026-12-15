@@ -7,6 +7,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict
 
 from screening_assistant.domain.assessment import Assessment
+from screening_assistant.domain.source import SourceInfo, SourceRejection
 
 
 class FlagCode(StrEnum):
@@ -14,6 +15,9 @@ class FlagCode(StrEnum):
     UNVERIFIED_QUOTES = "unverified_quotes"
     MISSING_QUOTE = "missing_quote"
     LOW_CONFIDENCE = "low_confidence"
+    SOURCE_RETRACTED = "source_retracted"
+    SOURCE_NOT_PEER_REVIEWED = "source_not_peer_reviewed"
+    SOURCE_UNKNOWN = "source_unknown"
 
 
 class Flag(BaseModel):
@@ -48,10 +52,13 @@ class ArticleResult(BaseModel):
     model: str
     processed_at: str
     references_stripped: bool
-    assessment: Assessment
+    # None when the source filter rejected the article before it was sent to the model.
+    assessment: Assessment | None
     flags: tuple[Flag, ...] = ()
     usage: TokenUsage = TokenUsage()
     agent_steps: int = 0
+    source: SourceInfo | None = None
+    source_rejection: SourceRejection | None = None
 
 
 @dataclass
@@ -61,6 +68,7 @@ class RunSummary:
     started_at: datetime
     processed: int = 0
     from_cache: int = 0
+    screened_out: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
     errors: dict[str, str] = field(default_factory=dict)

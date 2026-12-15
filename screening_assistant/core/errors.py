@@ -17,6 +17,10 @@ class ArticleProcessingError(ScreeningError):
     """Raised when an article cannot be assessed (no text layer, no valid submission, ...)."""
 
 
+class SourceLookupError(ScreeningError):
+    """Raised when a bibliographic service (Crossref, Scopus) cannot be queried for one article."""
+
+
 class LlmError(ScreeningError):
     """Raised when the LLM call for one article fails (refusal, truncated reply, provider error)."""
 

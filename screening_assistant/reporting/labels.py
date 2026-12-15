@@ -4,6 +4,14 @@ from dataclasses import dataclass
 
 from screening_assistant.domain.assessment import Confidence
 from screening_assistant.domain.result import Flag, FlagCode
+from screening_assistant.domain.source import (
+    PeerReview,
+    RejectionCode,
+    SourceBasis,
+    SourceInfo,
+    SourceRejection,
+    SubjectRank,
+)
 
 
 @dataclass(frozen=True)
@@ -23,10 +31,44 @@ class Labels:
     unverified: str
     confidence_values: dict[Confidence, str]
     flag_texts: dict[FlagCode, str]
+    source_type: str
+    source_venue: str
+    peer_review: str
+    citescore: str
+    subject_ranks: str
+    source_filter: str
+    retracted: str
+    published_version: str
+    rank_template: str
+    peer_review_values: dict[PeerReview, str]
+    basis_texts: dict[SourceBasis, str]
+    rejection_texts: dict[RejectionCode, str]
 
     def describe_flag(self, flag: Flag) -> str:
         text: str = self.flag_texts[flag.code]
         return f"{text}: {flag.detail}" if flag.detail else text
+
+    def describe_peer_review(self, info: SourceInfo) -> str:
+        """Verdict, its basis and notable facts (retraction, published version of a preprint)."""
+        first_line: str = f"{self.peer_review_values[info.peer_review]} - {self.basis_texts[info.basis]}"
+        if info.basis_detail:
+            first_line += f" ({info.basis_detail})"
+        lines: list[str] = [first_line]
+        if info.is_retracted:
+            lines.append(self.retracted)
+        if info.published_version_doi:
+            lines.append(f"{self.published_version}: {info.published_version_doi}")
+        return '\n'.join(lines)
+
+    def describe_rank(self, rank: SubjectRank) -> str:
+        return self.rank_template.format(subject=rank.subject, rank=rank.rank, percentile=rank.percentile)
+
+    def describe_rejection(self, rejection: SourceRejection) -> str:
+        text: str = self.rejection_texts[rejection.code]
+        detail: str = rejection.detail
+        if rejection.code in (RejectionCode.NOT_PEER_REVIEWED, RejectionCode.PEER_REVIEW_UNKNOWN) and detail:
+            detail = self.basis_texts.get(SourceBasis(detail), detail)
+        return f"{text}: {detail}" if detail else text
 
 
 POLISH = Labels(
@@ -48,7 +90,39 @@ POLISH = Labels(
         FlagCode.NO_TEXT_LAYER: "Brak warstwy tekstu (skan) - cytatów nie da się zweryfikować",
         FlagCode.UNVERIFIED_QUOTES: "Niezweryfikowane cytaty",
         FlagCode.MISSING_QUOTE: "Brak cytatu",
-        FlagCode.LOW_CONFIDENCE: "Niska pewność decyzji"
+        FlagCode.LOW_CONFIDENCE: "Niska pewność decyzji",
+        FlagCode.SOURCE_RETRACTED: "Artykuł wycofany (retraction)",
+        FlagCode.SOURCE_NOT_PEER_REVIEWED: "Źródło nierecenzowane (preprint)",
+        FlagCode.SOURCE_UNKNOWN: "Nie udało się potwierdzić recenzji źródła"
+    },
+    source_type="Typ publikacji",
+    source_venue="Czasopismo / konferencja",
+    peer_review="Recenzowane",
+    citescore="CiteScore (Scopus)",
+    subject_ranks="Pozycja i percentyl w dziedzinie (Scopus)",
+    source_filter="Odrzucone przez filtr źródła",
+    retracted="WYCOFANY (retraction)",
+    published_version="Wersja opublikowana",
+    rank_template="{subject}: pozycja {rank}, percentyl {percentile}",
+    peer_review_values={PeerReview.YES: "tak", PeerReview.NO: "nie", PeerReview.UNKNOWN: "nieznane"},
+    basis_texts={
+        SourceBasis.SCOPUS_INDEXED: "źródło indeksowane w Scopus",
+        SourceBasis.PREPRINT: "preprint",
+        SourceBasis.ARXIV_PREPRINT: "preprint arXiv",
+        SourceBasis.NO_DOI: "nie znaleziono DOI",
+        SourceBasis.DOI_NOT_FOUND: "DOI nieznany w Crossref",
+        SourceBasis.OTHER_TYPE: "inny typ publikacji",
+        SourceBasis.NO_ISSN: "brak ISSN źródła",
+        SourceBasis.NOT_IN_SCOPUS: "źródła nie ma w Scopus",
+        SourceBasis.SCOPUS_NOT_CHECKED: "Scopus nie sprawdzony (brak SCOPUS_API_KEY)",
+        SourceBasis.LOOKUP_FAILED: "błąd zapytania"
+    },
+    rejection_texts={
+        RejectionCode.RETRACTED: "artykuł wycofany",
+        RejectionCode.NOT_PEER_REVIEWED: "źródło nierecenzowane",
+        RejectionCode.PEER_REVIEW_UNKNOWN: "nie potwierdzono recenzji",
+        RejectionCode.LOW_PERCENTILE: "percentyl CiteScore poniżej progu",
+        RejectionCode.PERCENTILE_UNKNOWN: "brak percentyla CiteScore"
     }
 )
 
@@ -71,7 +145,39 @@ ENGLISH = Labels(
         FlagCode.NO_TEXT_LAYER: "No text layer (scan) - quotes cannot be verified",
         FlagCode.UNVERIFIED_QUOTES: "Unverified quotes",
         FlagCode.MISSING_QUOTE: "Missing quote",
-        FlagCode.LOW_CONFIDENCE: "Low decision confidence"
+        FlagCode.LOW_CONFIDENCE: "Low decision confidence",
+        FlagCode.SOURCE_RETRACTED: "Article retracted",
+        FlagCode.SOURCE_NOT_PEER_REVIEWED: "Source not peer reviewed (preprint)",
+        FlagCode.SOURCE_UNKNOWN: "Peer review of the source could not be confirmed"
+    },
+    source_type="Publication type",
+    source_venue="Journal / conference",
+    peer_review="Peer reviewed",
+    citescore="CiteScore (Scopus)",
+    subject_ranks="Rank and percentile in subject area (Scopus)",
+    source_filter="Rejected by the source filter",
+    retracted="RETRACTED",
+    published_version="Published version",
+    rank_template="{subject}: rank {rank}, percentile {percentile}",
+    peer_review_values={PeerReview.YES: "yes", PeerReview.NO: "no", PeerReview.UNKNOWN: "unknown"},
+    basis_texts={
+        SourceBasis.SCOPUS_INDEXED: "source indexed in Scopus",
+        SourceBasis.PREPRINT: "preprint",
+        SourceBasis.ARXIV_PREPRINT: "arXiv preprint",
+        SourceBasis.NO_DOI: "no DOI found",
+        SourceBasis.DOI_NOT_FOUND: "DOI unknown to Crossref",
+        SourceBasis.OTHER_TYPE: "other publication type",
+        SourceBasis.NO_ISSN: "source has no ISSN",
+        SourceBasis.NOT_IN_SCOPUS: "source not in Scopus",
+        SourceBasis.SCOPUS_NOT_CHECKED: "Scopus not checked (no SCOPUS_API_KEY)",
+        SourceBasis.LOOKUP_FAILED: "lookup failed"
+    },
+    rejection_texts={
+        RejectionCode.RETRACTED: "article retracted",
+        RejectionCode.NOT_PEER_REVIEWED: "source not peer reviewed",
+        RejectionCode.PEER_REVIEW_UNKNOWN: "peer review not confirmed",
+        RejectionCode.LOW_PERCENTILE: "CiteScore percentile below threshold",
+        RejectionCode.PERCENTILE_UNKNOWN: "no CiteScore percentile"
     }
 )
 

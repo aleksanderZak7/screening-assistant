@@ -30,6 +30,7 @@ from screening_assistant.services.screening_service import (
 )
 from screening_assistant.services.trim_service import TrimOutcome, default_trim_dir, export_trimmed_pdfs
 from screening_assistant.services.workbook_service import save_workbook
+from screening_assistant.sources.checker import SourceChecker
 
 app = typer.Typer(add_completion=False, help="LLM agent (MCP) for merit-based screening of scientific articles.")
 console = Console()
@@ -76,7 +77,8 @@ def _print_progress(article_id: str, status: ArticleStatus) -> None:
 
 def _print_summary(summary: RunSummary, output_file: Path) -> None:
     console.print(
-        f'\nDone: {summary.processed} assessed, {summary.from_cache} from cache, {len(summary.errors)} errors. '
+        f'\nDone: {summary.processed} assessed, {summary.screened_out} rejected by the source filter, '
+        f'{summary.from_cache} from cache, {len(summary.errors)} errors. '
         f'Tokens: {summary.prompt_tokens:,} in / {summary.completion_tokens:,} out.'
     )
     for article_id, message in summary.errors.items():
@@ -100,6 +102,18 @@ def _build_assessor(config: AppConfig, config_path: Path, repository: ResultRepo
     return AgentAssessor(config, llm, build_server_parameters(config))
 
 
+def _build_source_checker(config: AppConfig) -> SourceChecker | None:
+    if not config.source_check.enabled:
+        return None
+    scopus_api_key: str | None = config.source_check.resolve_scopus_api_key()
+    if scopus_api_key is None:
+        console.print(
+            "[yellow]No Scopus API key (source_check.scopus_api_key in config.json or SCOPUS_API_KEY): sources are "
+            "checked in Crossref only, without Scopus metrics.[/yellow]"
+        )
+    return SourceChecker(config.source_check, scopus_api_key)
+
+
 @app.command()
 def run(config_path: ConfigArgument,
         force: Annotated[bool, typer.Option("--force", help="Re-assess articles even if a stored result exists.")] = False,
@@ -117,7 +131,13 @@ def run(config_path: ConfigArgument,
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
 
-    service = ScreeningService(config=config, assessor=assessor, repository=repository, on_progress=_print_progress)
+    service = ScreeningService(
+        config=config,
+        assessor=assessor,
+        repository=repository,
+        on_progress=_print_progress,
+        source_checker=_build_source_checker(config)
+    )
     console.print(
         f'Articles: [bold]{config.articles_dir}[/bold]\tengine: [bold]{config.llm.provider.value}[/bold]\t'
         f'model: [bold]{config.llm.model}[/bold]'
@@ -206,6 +226,14 @@ def validate_config(config_path: ConfigArgument) -> None:
     
     endpoint: str = f" @ {config.llm.base_url}" if config.llm.base_url else ''
     console.print(f'Engine: {config.llm.provider.value}\tmodel: {config.llm.model}{endpoint}')
+    rules = config.source_check
+    if rules.enabled:
+        has_key: bool = rules.resolve_scopus_api_key() is not None
+        console.print(
+            f"Source check: on (Scopus key: {'yes' if has_key else 'no'}); require peer review: "
+            f"{rules.require_peer_reviewed}; min CiteScore percentile: {rules.min_citescore_percentile}; "
+            f"reject unknown: {rules.reject_unknown}"
+        )
     table = Table("Column", "Instruction", "Quote required")
     
     for column in config.columns:
