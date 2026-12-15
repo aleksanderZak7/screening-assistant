@@ -234,8 +234,8 @@ def validate_config(config_path: ConfigArgument) -> None:
             f"{rules.require_peer_reviewed}; min CiteScore percentile: {rules.min_citescore_percentile}; "
             f"reject unknown: {rules.reject_unknown}"
         )
-    table = Table("Column", "Instruction", "Quote required")
+    table = Table("Column", "Instruction")
     
     for column in config.columns:
-        table.add_row(column.name, column.instruction, "yes" if column.is_quote_required else "no")
+        table.add_row(column.name, column.instruction)
     console.print(table)

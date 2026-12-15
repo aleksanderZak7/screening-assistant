@@ -94,9 +94,7 @@ class ProjectConfig(StrictModel):
 class ColumnConfig(StrictModel):
     name: str
     instruction: str
-    is_quote_required: bool = Field(default=True, alias="quote_required")
-
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     @field_validator("name")
     @classmethod

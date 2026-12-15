@@ -29,8 +29,7 @@ def _format_bullets(items: tuple[str, ...]) -> str:
 def _format_columns(config: AppConfig) -> str:
     lines: list[str] = []
     for column in config.columns:
-        requirement: str = "supporting quote REQUIRED" if column.is_quote_required else "quote optional"
-        lines.append(f"- \"{column.name}\": {column.instruction} ({requirement})")
+        lines.append(f"- \"{column.name}\": {column.instruction} (supporting quote REQUIRED)")
     return '\n'.join(lines)
 
 

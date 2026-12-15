@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from pydantic import ValidationError
 
 from screening_assistant.agent.prompts import get_not_stated_marker
-from screening_assistant.core.config import AppConfig, ColumnConfig
+from screening_assistant.core.config import AppConfig
 from screening_assistant.domain.article import QuoteVerification
 from screening_assistant.domain.assessment import Assessment, ColumnValue, Confidence, Quote
 from screening_assistant.domain.result import Flag, FlagCode
@@ -144,16 +144,13 @@ class SubmissionReviewer:
         marker: str = get_not_stated_marker(self.config.output_language)
         for column in self.config.columns:
             value: ColumnValue | None = columns.get(column.name)
-            if value is not None and self.is_quote_missing(column, value):
+            if value is not None and self.is_quote_missing(value):
                 problems.append(f"Column '{column.name}' needs a supporting quote, or the description must be exactly \"{marker}\".")
         return problems
 
-    def is_quote_missing(self, column: ColumnConfig, value: ColumnValue) -> bool:
-        return (
-            column.is_quote_required
-            and not value.quotes
-            and not is_not_stated(value.description, self.config.output_language)
-        )
+    def is_quote_missing(self, value: ColumnValue) -> bool:
+        """Every column needs a quote unless it states the information is not in the article."""
+        return not value.quotes and not is_not_stated(value.description, self.config.output_language)
 
     async def _verify_verbatim(self, article_id: str, text: Quote | None, label: str, hint: str, 
                                variants: Callable[[str], list[str]] | None = None) -> tuple[Quote | None, list[str]]:
@@ -221,7 +218,7 @@ def collect_flags(config: AppConfig, reviewer: SubmissionReviewer, assessment: A
         
     for column in config.columns:
         value: ColumnValue | None = assessment.columns.get(column.name)
-        if value is not None and reviewer.is_quote_missing(column, value):
+        if value is not None and reviewer.is_quote_missing(value):
             flags.append(Flag(code=FlagCode.MISSING_QUOTE, detail=column.name))
             
     if assessment.confidence == Confidence.LOW:
