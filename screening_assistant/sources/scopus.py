@@ -76,7 +76,7 @@ def _all_documents_info(year_info: dict[str, Any]) -> dict[str, Any]:
 
 def parse_serial(entry: dict[str, Any]) -> ScopusSerial:
     subjects: dict[str, str] = {
-        str(area.get("@code")): str(area.get("$"))
+        str(area.get("@code")): str(area.get('$'))
         for area in _as_list(entry.get("subject-area"))
         if isinstance(area, dict)
     }

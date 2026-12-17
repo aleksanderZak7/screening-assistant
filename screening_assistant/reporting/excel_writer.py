@@ -205,7 +205,7 @@ def _describe_source_check(config: AppConfig) -> str:
     rules = config.source_check
     if not rules.enabled:
         return "off"
-    percentile: str = f"{rules.min_citescore_percentile:g}" if rules.min_citescore_percentile is not None else "-"
+    percentile: str = f"{rules.min_citescore_percentile:g}" if rules.min_citescore_percentile is not None else '-'
     return (
         f"require peer review: {rules.require_peer_reviewed}; min CiteScore percentile: {percentile}; "
         f"reject unknown: {rules.reject_unknown}"
@@ -218,7 +218,7 @@ def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, re
         ("Run started at", run.started_at.isoformat(timespec="seconds")),
         ("Model", config.llm.model),
         ("Engine", config.llm.provider.value),
-        ("LLM base URL", config.llm.base_url or "-"),
+        ("LLM base URL", config.llm.base_url or '-'),
         ("Articles directory", str(config.articles_dir)),
         ("Articles in workbook", len(results)),
         ("Assessed in this run", run.processed),

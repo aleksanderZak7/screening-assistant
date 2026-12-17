@@ -16,7 +16,7 @@ from screening_assistant.domain.result import Flag, FlagCode
 
 VERBATIM_PREVIEW_CHARS: int = 120
 KEYWORD_SEPARATOR: re.Pattern[str] = re.compile(r"\s*[;,\u00b7\u2022|]\s*")
-KEYWORD_SEPARATORS: tuple[str, ...] = (" \u00b7 ", "; ", ", ", " \u2022 ", " | ", " ")
+KEYWORD_SEPARATORS: tuple[str, ...] = (" \u00b7 ", "; ", ", ", " \u2022 ", " | ", ' ')
 
 
 def keyword_separator_variants(text: str) -> list[str]:

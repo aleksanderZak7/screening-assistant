@@ -93,7 +93,7 @@ class CrossrefClient:
             SourceLookupError: On network errors or unexpected responses.
         """
         try:
-            response = await self.http.get(CROSSREF_WORKS_URL + quote(doi, safe="/"), headers=self.headers)
+            response = await self.http.get(CROSSREF_WORKS_URL + quote(doi, safe='/'), headers=self.headers)
         except httpx2.HTTPError as e:
             raise SourceLookupError(f"Crossref request failed: {e}") from e
         if response.status_code == HTTP_NOT_FOUND:
