@@ -1,5 +1,6 @@
 """Crossref REST API: publication type, venue, ISSN, retractions and preprint relations of a DOI."""
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -8,6 +9,7 @@ from urllib.parse import quote
 import httpx2
 
 from screening_assistant.core.errors import SourceLookupError
+from screening_assistant.sources.rate_limits import Sleep, get_with_backoff, raise_for_quota
 
 CROSSREF_WORKS_URL: str = "https://api.crossref.org/works/"
 CLIENT_NAME: str = "screening-assistant/0.2"
@@ -81,8 +83,9 @@ def parse_work(doi: str, message: dict[str, Any]) -> CrossrefWork:
 
 
 class CrossrefClient:
-    def __init__(self, http: httpx2.AsyncClient, mailto: str | None = None) -> None:
+    def __init__(self, http: httpx2.AsyncClient, mailto: str | None = None, sleep: Sleep = asyncio.sleep) -> None:
         self.http: httpx2.AsyncClient = http
+        self.sleep: Sleep = sleep
         agent: str = f"{CLIENT_NAME} (mailto:{mailto})" if mailto else CLIENT_NAME
         self.headers: dict[str, str] = {"User-Agent": agent}
 
@@ -90,12 +93,16 @@ class CrossrefClient:
         """Return the work or None when Crossref does not know the DOI.
 
         Raises:
+            QuotaExceededError: When Crossref keeps answering 429 after the retries (the run stops).
             SourceLookupError: On network errors or unexpected responses.
         """
         try:
-            response = await self.http.get(CROSSREF_WORKS_URL + quote(doi, safe='/'), headers=self.headers)
+            response: httpx2.Response = await get_with_backoff(
+                self.http, CROSSREF_WORKS_URL + quote(doi, safe='/'), headers=self.headers, sleep=self.sleep
+            )
         except httpx2.HTTPError as e:
             raise SourceLookupError(f"Crossref request failed: {e}") from e
+        raise_for_quota(response, "Crossref")
         if response.status_code == HTTP_NOT_FOUND:
             return None
         if response.status_code != HTTP_OK:

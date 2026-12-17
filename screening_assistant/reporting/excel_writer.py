@@ -33,7 +33,7 @@ RUN_INFO_VALUE_WIDTH: int = 100
 CellValue = str | int
 
 
-def _truncate(text: str) -> str:
+def truncate(text: str) -> str:
     return text if len(text) <= EXCEL_CELL_LIMIT else f"{text[:EXCEL_CELL_LIMIT]} [...]"
 
 
@@ -44,7 +44,7 @@ def format_quotes(quotes: tuple[Quote, ...], labels: Labels) -> str:
         page: str = f" ({labels.page_abbreviation} {quote.page})" if quote.page else ''
         prefix: str = f"{labels.unverified}: " if quote.is_verified is False else ''
         lines.append(f"{prefix}„{quote.text.strip()}”{page}")
-    return _truncate('\n'.join(lines))
+    return truncate('\n'.join(lines))
 
 
 def format_verbatim(text: Quote | None, labels: Labels) -> str:
@@ -52,7 +52,7 @@ def format_verbatim(text: Quote | None, labels: Labels) -> str:
     if text is None:
         return ''
     prefix: str = f"{labels.unverified}:\n" if text.is_verified is False else ''
-    return _truncate(prefix + text.text.strip())
+    return truncate(prefix + text.text.strip())
 
 
 def build_headers(config: AppConfig, labels: Labels) -> list[str]:
@@ -95,7 +95,7 @@ def result_title(result: ArticleResult) -> str:
     return Path(result.file_path).name
 
 
-def _source_cells(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
+def source_cells(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
     if info is None:
         return ['', '', '', '', '']
     citescore: str = f"{info.citescore:.1f} ({info.citescore_year})" if info.citescore is not None else ''
@@ -132,19 +132,19 @@ def build_row(result: ArticleResult, config: AppConfig, labels: Labels) -> list[
     keywords: str = format_verbatim(assessment.keywords, labels) if assessment else ''
     agent_keywords: str = '; '.join(assessment.agent_keywords) if assessment else ''
     
-    summary: str = _truncate(assessment.summary) if assessment else ''
+    summary: str = truncate(assessment.summary) if assessment else ''
     row: list[CellValue] = [result_title(result), abstract, keywords, agent_keywords, *identity, summary]
     
     if config.source_check.enabled:
-        row.extend(_source_cells(source, labels))
+        row.extend(source_cells(source, labels))
     for column in config.columns:
         value: ColumnValue | None = assessment.columns.get(column.name) if assessment else None
-        row.append(_truncate(value.description) if value else '')
+        row.append(truncate(value.description) if value else '')
         row.append(format_quotes(value.quotes, labels) if value else '')
         
     row.extend(
         [
-            _truncate(_rationale(assessment, source_rejection(result, config), labels)),
+            truncate(_rationale(assessment, source_rejection(result, config), labels)),
             format_quotes(assessment.decision_quotes, labels) if assessment else '',
             labels.confidence_values[assessment.confidence] if assessment else '',
             '\n'.join(labels.describe_flag(flag) for flag in result.flags),
@@ -162,7 +162,7 @@ def _column_width(header: str, labels: Labels) -> int:
     return DEFAULT_COLUMN_WIDTH
 
 
-def _style_header(sheet: Worksheet) -> None:
+def style_header(sheet: Worksheet) -> None:
     for cell in sheet[1]:
         cell.font = Font(bold=True)
         cell.fill = HEADER_FILL
@@ -191,7 +191,7 @@ def _append_result(sheet: Worksheet, result: ArticleResult, config: AppConfig, l
 def fill_results_sheet(sheet: Worksheet, results: list[ArticleResult], config: AppConfig, labels: Labels) -> None:
     headers: list[str] = build_headers(config, labels)
     sheet.append(headers)
-    _style_header(sheet)
+    style_header(sheet)
     for result in results:
         _append_result(sheet, result, config, labels, headers)
         
@@ -201,7 +201,7 @@ def fill_results_sheet(sheet: Worksheet, results: list[ArticleResult], config: A
     sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{sheet.max_row}"
 
 
-def _describe_source_check(config: AppConfig) -> str:
+def describe_source_check(config: AppConfig) -> str:
     rules = config.source_check
     if not rules.enabled:
         return "off"
@@ -224,7 +224,7 @@ def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, re
         ("Assessed in this run", run.processed),
         ("Taken from cache", run.from_cache),
         ("Rejected by the source filter (this run)", run.screened_out),
-        ("Source check", _describe_source_check(config)),
+        ("Source check", describe_source_check(config)),
         ("Errors in this run", len(run.errors)),
         ("Prompt tokens (this run)", run.prompt_tokens),
         ("Completion tokens (this run)", run.completion_tokens),

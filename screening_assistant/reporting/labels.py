@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from screening_assistant.domain.assessment import Confidence
+from screening_assistant.domain.candidate import CandidateStatus
 from screening_assistant.domain.result import Flag, FlagCode
 from screening_assistant.domain.source import (
     PeerReview,
@@ -199,3 +200,66 @@ LABELS_BY_LANGUAGE: dict[str, Labels] = {"pl": POLISH, "en": ENGLISH}
 
 def get_labels(language: str) -> Labels:
     return LABELS_BY_LANGUAGE.get(language, ENGLISH)
+
+
+@dataclass(frozen=True)
+class ResearchLabels:
+    """Labels of the research sheet; source columns reuse Labels."""
+
+    document_type: str
+    open_access: str
+    status: str
+    yes: str
+    no: str
+    status_texts: dict[CandidateStatus, str]
+
+
+POLISH_RESEARCH = ResearchLabels(
+    document_type="Typ dokumentu (Scopus)",
+    open_access="Otwarty dostęp (Scopus)",
+    status="Status",
+    yes="tak",
+    no="nie",
+    status_texts={
+        CandidateStatus.FOUND: "znaleziony",
+        CandidateStatus.SOURCE_CHECKED: "źródło sprawdzone",
+        CandidateStatus.PRESCREENED: "po wstępnej selekcji",
+        CandidateStatus.DOWNLOADED: "PDF pobrany",
+        CandidateStatus.NO_DOI: "brak DOI",
+        CandidateStatus.SCREENED_OUT: "odrzucony przez filtr źródła",
+        CandidateStatus.EXCLUDED: "pominięty przez agenta research",
+        CandidateStatus.NO_PDF: "brak PDF w otwartym dostępie",
+        CandidateStatus.DOWNLOAD_FAILED: "błąd pobierania",
+        CandidateStatus.ACCEPTED: "zaakceptowany",
+        CandidateStatus.REJECTED: "odrzucony",
+        CandidateStatus.FAILED: "błąd"
+    }
+)
+
+ENGLISH_RESEARCH = ResearchLabels(
+    document_type="Document type (Scopus)",
+    open_access="Open access (Scopus)",
+    status="Status",
+    yes="yes",
+    no="no",
+    status_texts={
+        CandidateStatus.FOUND: "found",
+        CandidateStatus.SOURCE_CHECKED: "source checked",
+        CandidateStatus.PRESCREENED: "prescreened",
+        CandidateStatus.DOWNLOADED: "PDF downloaded",
+        CandidateStatus.NO_DOI: "no DOI",
+        CandidateStatus.SCREENED_OUT: "rejected by the source filter",
+        CandidateStatus.EXCLUDED: "skipped by the research agent",
+        CandidateStatus.NO_PDF: "no open-access PDF",
+        CandidateStatus.DOWNLOAD_FAILED: "download failed",
+        CandidateStatus.ACCEPTED: "accepted",
+        CandidateStatus.REJECTED: "rejected",
+        CandidateStatus.FAILED: "error"
+    }
+)
+
+RESEARCH_LABELS_BY_LANGUAGE: dict[str, ResearchLabels] = {"pl": POLISH_RESEARCH, "en": ENGLISH_RESEARCH}
+
+
+def get_research_labels(language: str) -> ResearchLabels:
+    return RESEARCH_LABELS_BY_LANGUAGE.get(language, ENGLISH_RESEARCH)
