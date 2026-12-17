@@ -1,4 +1,4 @@
-"""Models and loader for the user's config.json."""
+"""Models and loader for the user's config.json (a "research" section on top, a "screening" section below)."""
 
 import json
 import re
@@ -18,6 +18,14 @@ DEFAULT_MAX_STEPS: int = 15
 DEFAULT_QUOTE_FIX_ROUNDS: int = 2
 DEFAULT_QUOTE_THRESHOLD: float = 90.0
 DEFAULT_CLAUDE_CODE_TIMEOUT_SECONDS: float = 1800.0
+DEFAULT_RESEARCH_MAX_RESULTS: int = 200
+DEFAULT_MAX_PDF_MB: float = 50.0
+DEFAULT_RESEARCH_OUTPUT_FILE: Path = Path("output") / "research.xlsx"
+
+RESEARCH_TEMP_DIR_NAME: str = "temp"
+RESEARCH_SECTION: str = "research"
+SCREENING_SECTION: str = "screening"
+XLSX_SUFFIX: str = ".xlsx"
 
 
 class LlmProvider(StrEnum):
@@ -81,7 +89,9 @@ class LlmConfig(StrictModel):
         settings: EnvironmentSettings = environment if environment is not None else EnvironmentSettings()
         if settings.llm_api_key:
             return settings.llm_api_key
-        raise ConfigError("API key not found: set LLM_API_KEY (environment or .env) or llm.api_key in config.json")
+        raise ConfigError(
+            "API key not found: set LLM_API_KEY (environment or .env) or screening.llm.api_key in config.json"
+        )
 
 
 class ProjectConfig(StrictModel):
@@ -130,7 +140,53 @@ class SourceCheckConfig(StrictModel):
         return settings.scopus_api_key or None
 
 
+def _require_xlsx(value: Path) -> Path:
+    if value.suffix.lower() != XLSX_SUFFIX:
+        raise ValueError(f"output_file must end with {XLSX_SUFFIX} (got '{value.name}')")
+    return value
+
+
+class PrescreenConfig(StrictModel):
+    """What the research agent accepts or skips when it reads only the title, keywords and abstract."""
+
+    context: str = ''
+    accept: tuple[str, ...] = ()
+    skip: tuple[str, ...] = ()
+
+
+class ResearchConfig(StrictModel):
+    """Finding articles in Scopus, prescreening them and downloading open-access PDFs from OpenAlex."""
+
+    enabled: bool = False
+    query: str = ''
+    max_results: int = Field(default=DEFAULT_RESEARCH_MAX_RESULTS, ge=1)
+    prescreen: PrescreenConfig = Field(default_factory=PrescreenConfig)
+    output_file: Path = DEFAULT_RESEARCH_OUTPUT_FILE
+    openalex_api_key: str | None = None
+    max_pdf_mb: float = Field(default=DEFAULT_MAX_PDF_MB, gt=0)
+
+    @field_validator("output_file")
+    @classmethod
+    def validate_output_file(cls, value: Path) -> Path:
+        return _require_xlsx(value)
+
+    @model_validator(mode="after")
+    def validate_query(self) -> "ResearchConfig":
+        if self.enabled and not self.query.strip():
+            raise ValueError("research.query is required when research.enabled is true")
+        return self
+
+    def resolve_openalex_api_key(self, environment: EnvironmentSettings | None = None) -> str | None:
+        """The OpenAlex key from config.json, or OPENALEX_API_KEY from the environment / .env - None when neither is set."""
+        if self.openalex_api_key and self.openalex_api_key.strip():
+            return self.openalex_api_key.strip()
+        settings: EnvironmentSettings = environment if environment is not None else EnvironmentSettings()
+        return settings.openalex_api_key or None
+
+
 class AppConfig(StrictModel):
+    """The "screening" section: assessing article PDFs (the original configuration of the tool)."""
+
     articles_dir: Path
     output_file: Path
     cache_dir: Path | None = None
@@ -146,9 +202,7 @@ class AppConfig(StrictModel):
     @field_validator("output_file")
     @classmethod
     def validate_output_file(cls, value: Path) -> Path:
-        if value.suffix.lower() != ".xlsx":
-            raise ValueError(f"output_file must end with .xlsx (got '{value.name}')")
-        return value
+        return _require_xlsx(value)
 
     @model_validator(mode="after")
     def validate_columns(self) -> "AppConfig":
@@ -165,14 +219,71 @@ class AppConfig(StrictModel):
         return self.cache_dir if self.cache_dir is not None else self.output_file.parent / "cache"
 
 
+class ConfigFile(StrictModel):
+    """The whole config.json: research (optional, off by default) and screening."""
+
+    research: ResearchConfig = Field(default_factory=ResearchConfig)
+    screening: AppConfig
+
+
 def _resolve_relative(path: Path, base_dir: Path) -> Path:
     return path if path.is_absolute() else (base_dir / path).resolve()
 
 
-def load_config(config_path: Path) -> AppConfig:
+def research_temp_dir(config_path: Path) -> Path:
+    """The folder next to config.json where research mode keeps the PDF being assessed (full path, no 8.3 names)."""
+    return config_path.resolve().parent / RESEARCH_TEMP_DIR_NAME
+
+
+def _read_json(config_path: Path) -> dict[str, Any]:
+    try:
+        raw: Any = json.loads(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as e:
+        raise ConfigError(f"Config file not found: {config_path}") from e
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"Invalid JSON in {config_path}: {e}") from e
+    if not isinstance(raw, dict):
+        raise ConfigError(f"Invalid config {config_path}: the file must contain a JSON object")
+    return raw
+
+
+def _reject_flat_layout(raw: dict[str, Any], config_path: Path) -> None:
+    """A config.json from before the split has the screening settings at the top level."""
+    if SCREENING_SECTION not in raw and set(raw) & set(AppConfig.model_fields):
+        raise ConfigError(
+            f"{config_path} uses the old layout: move all its settings into a \"{SCREENING_SECTION}\" section "
+            f"and optionally add a \"{RESEARCH_SECTION}\" section above it (see config.example.json)"
+        )
+
+
+def _resolve_paths(config: ConfigFile, config_path: Path) -> ConfigFile:
+    """Resolve relative paths against the folder of config.json; research mode replaces articles_dir with temp."""
+    base_dir: Path = config_path.resolve().parent
+    screening: AppConfig = config.screening
+    cache_dir: Path | None = _resolve_relative(screening.cache_dir, base_dir) if screening.cache_dir else None
+    articles_dir: Path = (
+        research_temp_dir(config_path)
+        if config.research.enabled
+        else _resolve_relative(screening.articles_dir, base_dir)
+    )
+    resolved_screening: AppConfig = screening.model_copy(
+        update={
+            "articles_dir": articles_dir,
+            "output_file": _resolve_relative(screening.output_file, base_dir),
+            "cache_dir": cache_dir
+        }
+    )
+    resolved_research: ResearchConfig = config.research.model_copy(
+        update={"output_file": _resolve_relative(config.research.output_file, base_dir)}
+    )
+    return config.model_copy(update={"research": resolved_research, "screening": resolved_screening})
+
+
+def load_config(config_path: Path) -> ConfigFile:
     """Load and validate config.json.
 
-    Relative paths inside the file are resolved against the directory that contains it.
+    Relative paths inside the file are resolved against the directory that contains it. With research.enabled
+    the screening articles_dir is ignored and replaced by the temp folder next to config.json.
 
     Args:
         config_path: Path to config.json.
@@ -181,27 +292,12 @@ def load_config(config_path: Path) -> AppConfig:
         The validated, immutable configuration.
 
     Raises:
-        ConfigError: If the file is missing, is not valid JSON or fails validation.
+        ConfigError: If the file is missing, is not valid JSON, uses the old flat layout or fails validation.
     """
+    raw: dict[str, Any] = _read_json(config_path)
+    _reject_flat_layout(raw, config_path)
     try:
-        raw: dict[str, Any] = json.loads(config_path.read_text(encoding="utf-8"))
-    except FileNotFoundError as e:
-        raise ConfigError(f"Config file not found: {config_path}") from e
-    except json.JSONDecodeError as e:
-        raise ConfigError(f"Invalid JSON in {config_path}: {e}") from e
-
-    try:
-        config = AppConfig.model_validate(raw)
+        config = ConfigFile.model_validate(raw)
     except ValidationError as e:
         raise ConfigError(f"Invalid config {config_path}:\n{e}") from e
-
-    base_dir: Path = config_path.resolve().parent
-    cache_dir: Path | None = _resolve_relative(config.cache_dir, base_dir) if config.cache_dir else None
-    
-    return config.model_copy(
-        update={
-            "articles_dir": _resolve_relative(config.articles_dir, base_dir),
-            "output_file": _resolve_relative(config.output_file, base_dir),
-            "cache_dir": cache_dir
-        }
-    )
+    return _resolve_paths(config, config_path)

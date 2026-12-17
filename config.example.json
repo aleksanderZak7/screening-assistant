@@ -1,64 +1,88 @@
 {
-  "articles_dir": "./articles",
-  "output_file": "./output/screening.xlsx",
-  "output_language": "en",
-  "strip_references": true,
-  "input": {
-    "recursive": false
+  "research": {
+    "enabled": false,
+    "query": "TITLE-ABS-KEY(\"your topic\" AND \"your method\") AND PUBYEAR > 2018 AND DOCTYPE(ar OR cp OR re)",
+    "max_results": 200,
+    "prescreen": {
+      "context": "One or two sentences on what kind of work you are looking for, judged only from the title, keywords and abstract.",
+      "accept": [
+        "The work proposes, applies or evaluates a method of the kind you study",
+        "The work addresses your application domain or task",
+        "Reviews and surveys of the topic"
+      ],
+      "skip": [
+        "The same words used in an unrelated sense or field",
+        "The method is only mentioned, not used or evaluated",
+        "Editorials, letters and abstracts without a study"
+      ]
+    },
+    "output_file": "./output/research.xlsx",
+    "openalex_api_key": "",
+    "max_pdf_mb": 50
   },
 
-  "llm": {
-    "provider": "anthropic",
-    "model": "claude-opus-5-5",
-    "effort": "high",
-    "max_output_tokens": 32000,
-    "price_per_million_input": 4.0,
-    "price_per_million_output": 20.0
-  },
+  "screening": {
+    "articles_dir": "./articles",
+    "output_file": "./output/screening.xlsx",
+    "output_language": "en",
+    "strip_references": true,
+    "input": {
+      "recursive": false
+    },
 
-  "agent": {
-    "max_steps": 15,
-    "max_quote_fix_rounds": 2,
-    "quote_match_threshold": 90
-  },
+    "llm": {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "max_output_tokens": 32000,
+      "price_per_million_input": 4.0,
+      "price_per_million_output": 20.0
+    },
 
-  "source_check": {
-    "enabled": true,
-    "scopus_api_key": "",
-    "require_peer_reviewed": true,
-    "min_citescore_percentile": null,
-    "reject_unknown": false
-  },
+    "agent": {
+      "max_steps": 15,
+      "max_quote_fix_rounds": 2,
+      "quote_match_threshold": 90
+    },
 
-  "project": {
-    "topic": "Short name of the topic of your literature review",
-    "description": "Two to five sentences for the model: what the review is about, which kinds of studies are wanted and what the extracted information will be used for. State what is in scope even if it looks unusual, and what is only of secondary interest.",
-    "inclusion_criteria": [
-      "The article addresses the topic of the review directly (not only in passing)",
-      "The article reports its own results (empirical study, evaluation, or a new method with experiments)"
-    ],
-    "exclusion_criteria": [
-      "Editorials, opinion pieces or commentaries without own results",
-      "The topic is mentioned only as background or as future work"
+    "source_check": {
+      "enabled": true,
+      "scopus_api_key": "",
+      "require_peer_reviewed": true,
+      "min_citescore_percentile": null,
+      "reject_unknown": false
+    },
+
+    "project": {
+      "topic": "Short name of the topic of your literature review",
+      "description": "Two to five sentences for the model: what the review is about, which kinds of studies are wanted and what the extracted information will be used for. State what is in scope even if it looks unusual, and what is only of secondary interest.",
+      "inclusion_criteria": [
+        "The article addresses the topic of the review directly (not only in passing)",
+        "The article reports its own results (empirical study, evaluation, or a new method with experiments)"
+      ],
+      "exclusion_criteria": [
+        "Editorials, opinion pieces or commentaries without own results",
+        "The topic is mentioned only as background or as future work"
+      ]
+    },
+
+    "columns": [
+      {
+        "name": "Domain_Task",
+        "instruction": "What is the application domain and the concrete task or problem studied (e.g. the decision, prediction or process being supported)? Who are the intended users or stakeholders?"
+      },
+      {
+        "name": "Dataset",
+        "instruction": "What data was used: source, setting, time period, size (number of records / participants / samples), data types, and whether it is public or private?"
+      },
+      {
+        "name": "Limitations",
+        "instruction": "What limitations of the study, data or methods do the authors themselves report?"
+      },
+      {
+        "name": "Future_Work",
+        "instruction": "What future work, open questions or next steps do the authors themselves propose? List each direction concisely; report only what the authors state, not your own suggestions."
+      }
     ]
-  },
-
-  "columns": [
-    {
-      "name": "Domain_Task",
-      "instruction": "What is the application domain and the concrete task or problem studied (e.g. the decision, prediction or process being supported)? Who are the intended users or stakeholders?"
-    },
-    {
-      "name": "Dataset",
-      "instruction": "What data was used: source, setting, time period, size (number of records / participants / samples), data types, and whether it is public or private?"
-    },
-    {
-      "name": "Limitations",
-      "instruction": "What limitations of the study, data or methods do the authors themselves report?"
-    },
-    {
-      "name": "Future_Work",
-      "instruction": "What future work, open questions or next steps do the authors themselves propose? List each direction concisely; report only what the authors state, not your own suggestions."
-    }
-  ]
+  }
 }

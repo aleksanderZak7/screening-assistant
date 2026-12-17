@@ -124,7 +124,7 @@ def parse_arguments(argv: list[str]) -> ServerLaunch:
     
     arguments: argparse.Namespace = parser.parse_args(argv)
     if arguments.config is not None:
-        config: AppConfig = load_config(arguments.config)
+        config: AppConfig = load_config(arguments.config).screening
         return ServerLaunch(settings=server_settings_from_config(config), config=config)
     
     settings = ServerSettings(

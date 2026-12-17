@@ -10,3 +10,4 @@ class EnvironmentSettings(BaseSettings):
 
     llm_api_key: str | None = None
     scopus_api_key: str | None = None
+    openalex_api_key: str | None = None
