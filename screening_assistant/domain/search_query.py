@@ -31,7 +31,7 @@ def _closing_parenthesis(text: str, start: int) -> int | None:
 
 
 def extract_search_keywords(query: str) -> str:
-    """The keyword expressions of a Scopus query, e.g. "explainable AND triage".
+    """The keyword expressions of a Scopus query, e.g. "<keyword 1> AND <keyword 2>".
 
     Returns:
         The content of every keyword field, joined with "; " (excluded ones as "NOT (...)"), or the whole query

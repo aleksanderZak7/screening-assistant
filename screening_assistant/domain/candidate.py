@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.source import SourceInfo, SourceRejection
 
 EID_PREFIX: str = "eid:"
@@ -87,6 +88,7 @@ class Candidate(BaseModel):
     status: CandidateStatus = CandidateStatus.FOUND
     source: SourceInfo | None = None
     source_rejection: SourceRejection | None = None
+    prescreen: PrescreenDecision | None = None
     updated_at: str
 
     @property
@@ -108,10 +110,14 @@ class ResearchSummary:
     is_from_snapshot: bool = False
     processed: int = 0
     limit: int | None = None
+    # A run that goes past the source check leaves SOURCE_CHECKED out -> article still waits for a decision
+    kept_statuses: frozenset[CandidateStatus] = KEPT_STATUSES
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     stopped_reason: str | None = None
     status_counts: Counter[CandidateStatus] = field(default_factory=Counter)
     errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def kept(self) -> int:
-        return sum(count for status, count in self.status_counts.items() if status in KEPT_STATUSES)
+        return sum(count for status, count in self.status_counts.items() if status in self.kept_statuses)

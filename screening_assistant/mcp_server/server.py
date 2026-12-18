@@ -13,12 +13,13 @@ from typing import ParamSpec, TypeVar
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from screening_assistant.core.config import DEFAULT_QUOTE_THRESHOLD, AppConfig, load_config
+from screening_assistant.core.config import DEFAULT_QUOTE_THRESHOLD, AppConfig, ConfigFile, load_config
 from screening_assistant.core.errors import DocumentError, ScreeningError
 from screening_assistant.documents.document import Document
 from screening_assistant.documents.pdf_trimmer import TrimmedPdf, prepare_pdf_for_model
 from screening_assistant.domain.article import ArticleInfo, ArticlePdf, QuoteVerification
 from screening_assistant.mcp_server.article_store import ArticleStore, ServerSettings, server_settings_from_config
+from screening_assistant.mcp_server.prescreen_server import create_prescreen_server
 from screening_assistant.mcp_server.screening_tools import register_screening_tools
 from screening_assistant.repositories.result_repository import JsonResultRepository, ResultRepository
 
@@ -106,6 +107,8 @@ def create_server(settings: ServerSettings, *, config: AppConfig | None = None, 
 class ServerLaunch:
     settings: ServerSettings
     config: AppConfig | None = None
+    config_file: ConfigFile | None = None
+    prescreen_candidate_id: str | None = None
 
 
 def parse_arguments(argv: list[str]) -> ServerLaunch:
@@ -118,14 +121,21 @@ def parse_arguments(argv: list[str]) -> ServerLaunch:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--articles-dir", type=Path)
     source.add_argument("--config", type=Path, help="config.json - enables screening mode for Claude Code")
+    parser.add_argument("--prescreen", metavar="CANDIDATE_ID", help="with --config: only the research decision tool")
     parser.add_argument("--recursive", action="store_true")
     parser.add_argument("--no-strip-references", action="store_true")
     parser.add_argument("--quote-threshold", type=float, default=DEFAULT_QUOTE_THRESHOLD)
     
     arguments: argparse.Namespace = parser.parse_args(argv)
     if arguments.config is not None:
-        config: AppConfig = load_config(arguments.config).screening
-        return ServerLaunch(settings=server_settings_from_config(config), config=config)
+        config_file: ConfigFile = load_config(arguments.config)
+        config: AppConfig = config_file.screening
+        return ServerLaunch(
+            settings=server_settings_from_config(config),
+            config=config,
+            config_file=config_file,
+            prescreen_candidate_id=arguments.prescreen
+        )
     
     settings = ServerSettings(
         articles_dir=arguments.articles_dir.resolve(),
@@ -140,11 +150,17 @@ def main() -> None:
     """Entry point (stdio transport).
 
     `python -m screening_assistant.mcp_server --articles-dir ./articles` - tools for the built-in agent;
-    `python -m screening_assistant.mcp_server --config config.json` - screening mode for Claude Code.
+    `python -m screening_assistant.mcp_server --config config.json` - screening mode for Claude Code;
+    the same with `--prescreen <candidate id>` - the decision tool of research mode for one Scopus record.
     """
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     try:
         launch: ServerLaunch = parse_arguments(sys.argv[1:])
+        server: MCPServer = (
+            create_prescreen_server(launch.config_file, launch.prescreen_candidate_id)
+            if launch.config_file is not None and launch.prescreen_candidate_id is not None
+            else create_server(launch.settings, config=launch.config)
+        )
     except ScreeningError as e:
         sys.exit(f"Cannot start the MCP server: {e}")
-    create_server(launch.settings, config=launch.config).run("stdio")
+    server.run("stdio")

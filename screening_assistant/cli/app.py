@@ -12,6 +12,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from screening_assistant.agent.prescreen import PRESCREEN_MODEL, has_criteria
 from screening_assistant.core.config import (
     AppConfig,
     ConfigFile,
@@ -20,7 +21,7 @@ from screening_assistant.core.config import (
     ResearchConfig,
     load_config,
 )
-from screening_assistant.core.errors import ScreeningError
+from screening_assistant.core.errors import ConfigError, ScreeningError
 from screening_assistant.core.logging_setup import configure_logging
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary
 from screening_assistant.domain.result import RunSummary
@@ -30,8 +31,15 @@ from screening_assistant.reporting.labels import ENGLISH_RESEARCH
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, research_cache_dir
 from screening_assistant.repositories.result_repository import JsonResultRepository, ResultRepository
 from screening_assistant.services.claude_code_assessor import ClaudeCodeAssessor
+from screening_assistant.services.claude_code_prescreener import ClaudeCodePrescreener
 from screening_assistant.services.estimate_service import Estimate, estimate_run
-from screening_assistant.services.research_service import ResearchOptions, ResearchService, ResearchStage
+from screening_assistant.services.prescreener import ApiPrescreener, Prescreener, prescreen_llm_config
+from screening_assistant.services.research_service import (
+    DEFAULT_KEPT_LIMIT,
+    ResearchOptions,
+    ResearchService,
+    ResearchStage,
+)
 from screening_assistant.services.screening_service import (
     AgentAssessor,
     ArticleAssessor,
@@ -52,6 +60,8 @@ EXIT_USAGE_ERROR: int = 2
 EXIT_INTERRUPTED: int = 130
 CANDIDATE_STYLES: dict[CandidateStatus, str] = {
     CandidateStatus.SOURCE_CHECKED: "green",
+    CandidateStatus.PRESCREENED: "green",
+    CandidateStatus.EXCLUDED: "yellow",
     CandidateStatus.SCREENED_OUT: "yellow",
     CandidateStatus.NO_DOI: "yellow",
     CandidateStatus.FAILED: "red"
@@ -154,6 +164,10 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
     )
     for status, count in sorted(summary.status_counts.items()):
         console.print(f"\t{ENGLISH_RESEARCH.status_texts[status]}: {count}")
+    if summary.prompt_tokens or summary.completion_tokens:
+        console.print(f"Tokens: {summary.prompt_tokens:,} in / {summary.completion_tokens:,} out.")
+    for candidate_id, message in summary.errors.items():
+        console.print(f"[red]\t{candidate_id}: {message}[/red]")
     if summary.limit is not None:
         console.print(f"Kept articles: {summary.kept} of the requested {summary.limit}.")
     if summary.stopped_reason:
@@ -163,8 +177,31 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
     console.print(f"Workbook: [bold]{output_file}[/bold]")
 
 
-async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_key: str,
-                    options: ResearchOptions) -> ResearchSummary:
+def _build_prescreener(config_file: ConfigFile, config_path: Path, repository: JsonCandidateRepository) -> Prescreener:
+    """Pick the prescreening engine from screening.llm.provider (the model is fixed).
+
+    Raises:
+        ConfigError: If research.prescreen is empty or the provider cannot run the research model.
+    """
+    research: ResearchConfig = config_file.research
+    screening: AppConfig = config_file.screening
+    if not has_criteria(research.prescreen):
+        raise ConfigError(
+            "research.prescreen is empty: describe what to look for in context, accept and skip, or stop before "
+            "this step with --stop-after search"
+        )
+    if screening.llm.provider == LlmProvider.CLAUDE_CODE:
+        return ClaudeCodePrescreener(research, screening, config_path, repository)
+    if screening.llm.provider == LlmProvider.ANTHROPIC:
+        return ApiPrescreener(research, screening, AnthropicClient(prescreen_llm_config(screening.llm)))
+    raise ConfigError(
+        f"Prescreening uses {PRESCREEN_MODEL}, so screening.llm.provider must be 'anthropic' or 'claude_code' "
+        f"(it is '{screening.llm.provider.value}'); --stop-after search works with any provider"
+    )
+
+
+async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_key: str, repository: JsonCandidateRepository,
+                    prescreener: Prescreener | None, options: ResearchOptions) -> ResearchSummary:
     async with httpx2.AsyncClient(timeout=screening.source_check.timeout_seconds) as http:
         checker: SourceChecker | None = (
             SourceChecker(screening.source_check, scopus_api_key, http=http)
@@ -175,15 +212,16 @@ async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_k
             research=research,
             screening=screening,
             searcher=ScopusSearchClient(http, scopus_api_key),
-            repository=JsonCandidateRepository(research_cache_dir(screening.resolved_cache_dir)),
+            repository=repository,
             source_checker=checker,
+            prescreener=prescreener,
             on_progress=_print_candidate
         )
         return await service.run(options)
 
 
-def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
-    """Research mode: Scopus search and source check (the later stages of docs/research_plan.md follow)."""
+def _run_research(config_file: ConfigFile, config_path: Path, stop_after: ResearchStage | None, options: ResearchOptions) -> None:
+    """Research mode: Scopus search, source check and prescreening (download and screening follow in later stages)."""
     research: ResearchConfig = config_file.research
     screening: AppConfig = config_file.screening
     scopus_api_key: str | None = screening.source_check.resolve_scopus_api_key()
@@ -193,13 +231,25 @@ def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
             "SCOPUS_API_KEY.[/red]"
         )
         raise typer.Exit(code=EXIT_USAGE_ERROR)
+    repository = JsonCandidateRepository(research_cache_dir(screening.resolved_cache_dir))
+    prescreener: Prescreener | None = None
+    if stop_after != ResearchStage.SEARCH:
+        try:
+            prescreener = _build_prescreener(config_file, config_path, repository)
+        except ScreeningError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     screening.articles_dir.mkdir(parents=True, exist_ok=True)
     scope: str = (
         f"until {options.limit} articles are kept" if options.limit is not None else f"max {research.max_results} records"
     )
     console.print(f"Research: [bold]{research.query}[/bold] ({scope})")
+    if prescreener is not None:
+        console.print(f"Prescreening: [bold]{PRESCREEN_MODEL}[/bold] ({screening.llm.provider.value})")
     try:
-        summary: ResearchSummary = asyncio.run(_research(research, screening, scopus_api_key, options))
+        summary: ResearchSummary = asyncio.run(
+            _research(research, screening, scopus_api_key, repository, prescreener, options)
+        )
     except KeyboardInterrupt:
         console.print("[yellow]Interrupted - finished steps are stored; run again to continue.[/yellow]")
         raise typer.Exit(code=EXIT_INTERRUPTED) from None
@@ -207,8 +257,8 @@ def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     _print_research_summary(summary, research.output_file)
-    console.print("[dim]Prescreening, download and screening of the candidates come in the next stages.[/dim]")
-    if summary.stopped_reason:
+    console.print("[dim]Download and screening of the candidates come in the next stages.[/dim]")
+    if summary.stopped_reason or summary.errors:
         raise typer.Exit(code=1)
 
 
@@ -216,7 +266,7 @@ def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
 def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         force: Annotated[bool, typer.Option("--force", help="Re-assess articles even if a stored result exists.")] = False,
         only: Annotated[list[str] | None, typer.Option("--only", help="Assess only this file (repeatable).")] = None,
-        limit: Annotated[int | None, typer.Option("--limit", min=1, help="Assess at most N articles. Research mode: search until N articles are kept; rejected ones do not count.")] = None,
+        limit: Annotated[int | None, typer.Option("--limit", min=1, help=f"Assess at most N articles (default: all). Research mode: search until N articles are kept, rejected ones do not count (default: {DEFAULT_KEPT_LIMIT}).")] = None,
         stop_after: Annotated[ResearchStage | None, typer.Option("--stop-after", help="Research mode: last step to run.")] = None,
         refresh_search: Annotated[bool, typer.Option("--refresh-search", help="Research mode: search Scopus again instead of reusing the saved search.")] = False,
         verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
@@ -225,8 +275,10 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
     config_file: ConfigFile = _load_or_exit(config_path)
     config: AppConfig = config_file.screening
     if config_file.research.enabled:
-        # Only the search stage exists so far, so every --stop-after value ends after it.
-        _run_research(config_file, ResearchOptions(should_refresh_search=refresh_search, limit=limit))
+        options = ResearchOptions(
+            should_refresh_search=refresh_search, limit=limit if limit is not None else DEFAULT_KEPT_LIMIT
+        )
+        _run_research(config_file, config_path, stop_after, options)
         return
     repository = JsonResultRepository(config.resolved_cache_dir)
     
@@ -363,5 +415,5 @@ def _print_research(research: ResearchConfig) -> None:
     console.print(f"OpenAlex key: {'yes' if has_key else 'no'}")
     console.print(
         f"Prescreen: context {'set' if prescreen.context.strip() else 'empty'}, {len(prescreen.accept)} accept "
-        f"and {len(prescreen.skip)} skip rules"
+        f"and {len(prescreen.skip)} skip rules; model: {PRESCREEN_MODEL}"
     )

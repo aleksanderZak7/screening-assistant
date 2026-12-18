@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from screening_assistant.domain.assessment import Confidence
 from screening_assistant.domain.candidate import CandidateStatus
+from screening_assistant.domain.prescreen import QuoteField, ResearchFlag
 from screening_assistant.domain.result import Flag, FlagCode
 from screening_assistant.domain.source import (
     PeerReview,
@@ -210,8 +211,14 @@ class ResearchLabels:
     open_access: str
     search_keywords: str
     status: str
+    decision: str
+    reason: str
+    quotes: str
+    flags: str
     yes: str
     no: str
+    field_names: dict[QuoteField, str]
+    flag_texts: dict[ResearchFlag, str]
     status_texts: dict[CandidateStatus, str]
 
 
@@ -220,8 +227,22 @@ POLISH_RESEARCH = ResearchLabels(
     open_access="Otwarty dostęp (Scopus)",
     search_keywords="Zapytanie (słowa kluczowe)",
     status="Status",
+    decision="Wstępna decyzja",
+    reason="Uzasadnienie wstępnej decyzji",
+    quotes="Cytaty (wstępna decyzja)",
+    flags="Flagi (wstępna decyzja)",
     yes="tak",
     no="nie",
+    field_names={
+        QuoteField.TITLE: "tytuł",
+        QuoteField.KEYWORDS: "słowa kluczowe",
+        QuoteField.ABSTRACT: "abstrakt"
+    },
+    flag_texts={
+        ResearchFlag.NO_ABSTRACT: "Brak abstraktu w Scopus",
+        ResearchFlag.NO_QUOTES: "Decyzja bez cytatu",
+        ResearchFlag.UNVERIFIED_QUOTES: "Cytat niezgodny z rekordem"
+    },
     status_texts={
         CandidateStatus.FOUND: "znaleziony",
         CandidateStatus.SOURCE_CHECKED: "źródło sprawdzone",
@@ -243,8 +264,22 @@ ENGLISH_RESEARCH = ResearchLabels(
     open_access="Open access (Scopus)",
     search_keywords="Search query (keywords)",
     status="Status",
+    decision="Prescreen decision",
+    reason="Prescreen rationale",
+    quotes="Quotes (prescreen)",
+    flags="Flags (prescreen)",
     yes="yes",
     no="no",
+    field_names={
+        QuoteField.TITLE: "title",
+        QuoteField.KEYWORDS: "keywords",
+        QuoteField.ABSTRACT: "abstract"
+    },
+    flag_texts={
+        ResearchFlag.NO_ABSTRACT: "No abstract in Scopus",
+        ResearchFlag.NO_QUOTES: "Decision without a quote",
+        ResearchFlag.UNVERIFIED_QUOTES: "Quote does not match the record"
+    },
     status_texts={
         CandidateStatus.FOUND: "found",
         CandidateStatus.SOURCE_CHECKED: "source checked",

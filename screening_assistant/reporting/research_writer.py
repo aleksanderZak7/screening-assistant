@@ -10,6 +10,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
+from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.search_query import extract_search_keywords
 from screening_assistant.domain.source import SourceInfo
 from screening_assistant.reporting.excel_writer import (
@@ -32,13 +33,15 @@ from screening_assistant.reporting.labels import Labels, ResearchLabels, get_lab
 RESEARCH_SHEET: str = "research"
 DOI_RESOLVER: str = "https://doi.org/"
 KEYWORD_JOINER: str = "; "
+DROPPED_STATUSES: frozenset[CandidateStatus] = frozenset({CandidateStatus.SCREENED_OUT, CandidateStatus.EXCLUDED})
 
 
 def build_research_headers(screening: AppConfig, labels: Labels, research_labels: ResearchLabels) -> list[str]:
     headers: list[str] = [
         labels.title, labels.year, labels.source_venue, research_labels.document_type, labels.doi,
         research_labels.open_access, research_labels.search_keywords, labels.keywords, labels.abstract,
-        research_labels.status
+        research_labels.status, research_labels.decision, research_labels.reason, research_labels.quotes,
+        research_labels.flags
     ]
     if screening.source_check.enabled:
         headers.extend([labels.peer_review, labels.citescore, labels.subject_ranks, labels.source_filter])
@@ -49,6 +52,23 @@ def _open_access(record: ScopusRecord, research_labels: ResearchLabels) -> str:
     if record.is_open_access is None:
         return ''
     return research_labels.yes if record.is_open_access else research_labels.no
+
+
+def _decision_columns(decision: PrescreenDecision | None, labels: Labels,
+                      research_labels: ResearchLabels) -> list[CellValue]:
+    if decision is None:
+        return ['', '', '', '']
+    quotes: list[str] = [
+        f"{'' if quote.is_verified else f'{labels.unverified}: '}„{quote.text.strip()}” "
+        f"({research_labels.field_names[quote.field]})"
+        for quote in decision.quotes
+    ]
+    return [
+        str(decision.include),
+        decision.reason,
+        truncate('\n'.join(quotes)),
+        '\n'.join(research_labels.flag_texts[flag] for flag in decision.flags)
+    ]
 
 
 def _source_columns(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
@@ -75,7 +95,8 @@ def build_research_row(candidate: Candidate, search_keywords: str, screening: Ap
         search_keywords,
         KEYWORD_JOINER.join(record.keywords),
         truncate(record.abstract or ''),
-        research_labels.status_texts[candidate.status]
+        research_labels.status_texts[candidate.status],
+        *_decision_columns(candidate.prescreen, labels, research_labels)
     ]
     if screening.source_check.enabled:
         row.extend(_source_columns(candidate.source, labels))
@@ -98,13 +119,13 @@ def _link_cells(sheet: Worksheet, candidate: Candidate, headers: list[str], labe
         (labels.title, record.scopus_url),
         (labels.doi, f"{DOI_RESOLVER}{record.doi}" if record.doi else None)
     ]
-    # Elsevier requires a displayed CiteScore to link to the title's Scopus page.
+    # Elsevier requires a displayed CiteScore to link to the title's Scopus page
     if labels.citescore in headers and candidate.source is not None:
         links.append((labels.citescore, candidate.source.scopus_url))
     for header, url in links:
         if url:
             cell = cells[headers.index(header)]
-            cell.hyperlink = url
+            cell.hyperlink = url # type: ignore
             cell.font = LINK_FONT
 
 
@@ -118,7 +139,7 @@ def fill_research_sheet(sheet: Worksheet, candidates: list[Candidate], query: st
         sheet.append(build_research_row(candidate, search_keywords, screening, labels, research_labels))
         for cell in sheet[sheet.max_row]:
             cell.alignment = WRAP
-            if candidate.status == CandidateStatus.SCREENED_OUT:
+            if candidate.status in DROPPED_STATUSES:
                 cell.fill = FLAG_FILL
         _link_cells(sheet, candidate, headers, labels)
     for index, header in enumerate(headers, start=1):
@@ -148,6 +169,8 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
             for status, count in sorted(summary.status_counts.items())
         ),
         ("Source check", describe_source_check(screening)),
+        ("Prescreen model", next((c.prescreen.model for c in candidates if c.prescreen is not None), '-')),
+        ("Prescreen tokens in this run (in / out)", f"{summary.prompt_tokens:,} / {summary.completion_tokens:,}"),
         ("Stopped", summary.stopped_reason or '-'),
         *((f"ERROR: {candidate_id}", message) for candidate_id, message in summary.errors.items())
     ]
@@ -161,13 +184,16 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
     sheet.column_dimensions['B'].width = RUN_INFO_VALUE_WIDTH
 
 
-def write_research_workbook(output_file: Path, candidates: list[Candidate], research: ResearchConfig,
-                            screening: AppConfig, summary: ResearchSummary) -> None:
+def write_research_workbook(output_file: Path, candidates: list[Candidate], research: ResearchConfig, screening: AppConfig, summary: ResearchSummary) -> None:
     """Write the research and _run_info sheets; rows keep the Scopus relevance order."""
     labels: Labels = get_labels(screening.output_language)
     research_labels: ResearchLabels = get_research_labels(screening.output_language)
     workbook = Workbook()
-    research_sheet: Worksheet = workbook.active
+    research_sheet: Worksheet | None = workbook.active
+    
+    if research_sheet is None:
+        raise ValueError("Workbook has no active sheet!")
+    
     research_sheet.title = RESEARCH_SHEET
     fill_research_sheet(research_sheet, candidates, research.query, screening, labels, research_labels)
     fill_research_run_info(

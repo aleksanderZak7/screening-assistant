@@ -68,7 +68,7 @@ give no quotes. Never invent content to fill a field.
 
 # Output
 - Write descriptions, the summary and the decision rationale in {language}. Quotes stay in the original language.
-- Be concise and specific (methods, numbers, metrics, datasets as reported).
+- Be concise and specific (names, numbers and units as reported).
 - `decision`: "accepted" if the article is substantively relevant to the project and carries useful information \
 under the criteria, otherwise "rejected". Justify it in `decision_rationale` with at least one supporting quote.
 - `confidence`: how sure you are of the decision (high / medium / low).
@@ -84,8 +84,9 @@ against the article text. Use null only when the article has no abstract.
 as `text`, without the label itself and with the separators as printed, plus its page. Use null when the \
 article lists no keywords; never make them up here. It is verified against the article text.
 - `agent_keywords`: 5-10 keywords YOU choose from the article's content, in the article's language, \
-useful for searching and grouping the literature: the specific methods (incl. explainability approaches), \
-models, application domain, task, data and population. Prefer established terms; one keyword per item.
+useful for searching and grouping the literature: its subject, methods, material or data and main findings, \
+with priority for what the project topic and the columns above ask about. Prefer established terms; one \
+keyword per item.
 
 Read the whole article, including tables and figures. You may check a quote with `verify_quote` before \
 submitting. When finished, call `{SUBMIT_TOOL_NAME}` exactly once with the complete assessment. If it is returned with \
