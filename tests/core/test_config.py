@@ -6,7 +6,6 @@ from typing import Any
 import pytest
 
 from screening_assistant.core.config import (
-    DEFAULT_RESEARCH_MAX_RESULTS,
     RESEARCH_TEMP_DIR_NAME,
     ConfigFile,
     ResearchConfig,
@@ -27,7 +26,6 @@ def test_missing_research_section_means_research_is_off(write_config: ConfigWrit
     config: ConfigFile = load_config(config_path)
 
     assert config.research.enabled is False
-    assert config.research.max_results == DEFAULT_RESEARCH_MAX_RESULTS
     assert config.screening.articles_dir == config_path.parent / "articles"
 
 
@@ -91,7 +89,6 @@ def test_research_enabled_without_query_is_rejected(write_config: ConfigWriter, 
     ("research", "message"),
     [
         ({"unknown_key": 1}, "unknown_key"),
-        ({"max_results": 0}, "max_results"),
         ({"max_pdf_mb": 0}, "max_pdf_mb"),
         ({"output_file": "research.csv"}, ".xlsx"),
         ({"prescreen": {"include": []}}, "include")

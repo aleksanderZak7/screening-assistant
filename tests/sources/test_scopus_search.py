@@ -87,11 +87,11 @@ def _client(handler: Any) -> tuple[ScopusSearchClient, httpx2.AsyncClient]:
     return ScopusSearchClient(http, "test-key", sleep=no_sleep), http
 
 
-async def _collect(client: ScopusSearchClient, max_results: int) -> list[ScopusRecord]:
-    return [record async for record in client.search(QUERY, max_results)]
+async def _collect(client: ScopusSearchClient) -> list[ScopusRecord]:
+    return [record async for record in client.search(QUERY)]
 
 
-async def test_search_follows_the_cursor_until_max_results() -> None:
+async def test_search_follows_the_cursor_to_the_last_page() -> None:
     requests: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -99,19 +99,19 @@ async def test_search_follows_the_cursor_until_max_results() -> None:
         cursor: str = request.url.params["cursor"]
         start: int = 0 if cursor == '*' else 25
         entries: list[dict[str, Any]] = [make_entry(start + index) for index in range(25)]
-        return httpx2.Response(200, json=make_payload(entries, total=577, next_cursor=f"after-{start}"))
+        return httpx2.Response(200, json=make_payload(entries, total=50, next_cursor="after-0" if start == 0 else None))
 
     client, http = _client(handler)
     async with http:
-        records: list[ScopusRecord] = await _collect(client, 30)
+        records: list[ScopusRecord] = await _collect(client)
 
-    assert len(records) == 30
-    assert [request.url.params["count"] for request in requests] == ["25", '5']
+    assert len(records) == 50
+    assert [request.url.params["count"] for request in requests] == ["25", "25"]
     assert requests[0].url.params["view"] == "COMPLETE"
     assert requests[0].url.params["cursor"] == '*'
     assert requests[1].url.params["cursor"] == "after-0"
     assert requests[0].headers["X-ELS-APIKey"] == "test-key"
-    assert client.total_results == 577
+    assert client.total_results == 50
 
 
 async def test_search_stops_when_scopus_has_no_more_records() -> None:
@@ -120,7 +120,7 @@ async def test_search_stops_when_scopus_has_no_more_records() -> None:
 
     client, http = _client(handler)
     async with http:
-        records: list[ScopusRecord] = await _collect(client, 200)
+        records: list[ScopusRecord] = await _collect(client)
 
     assert [record.eid for record in records] == ["2-s2.0-1", "2-s2.0-2"]
 
@@ -132,7 +132,7 @@ async def test_first_page_without_abstracts_means_no_institutional_access() -> N
     client, http = _client(handler)
     async with http:
         with pytest.raises(ConfigError, match="no abstracts"):
-            await _collect(client, 10)
+            await _collect(client)
 
 
 async def test_rejected_key_is_a_config_error() -> None:
@@ -142,7 +142,7 @@ async def test_rejected_key_is_a_config_error() -> None:
     client, http = _client(handler)
     async with http:
         with pytest.raises(ConfigError, match="rejected the key"):
-            await _collect(client, 10)
+            await _collect(client)
 
 
 async def test_used_up_quota_stops_with_the_reset_time() -> None:
@@ -153,7 +153,7 @@ async def test_used_up_quota_stops_with_the_reset_time() -> None:
     client, http = _client(handler)
     async with http:
         with pytest.raises(QuotaExceededError) as caught:
-            await _collect(client, 10)
+            await _collect(client)
 
     assert caught.value.service == "Scopus Search"
     assert caught.value.retry_at is not None

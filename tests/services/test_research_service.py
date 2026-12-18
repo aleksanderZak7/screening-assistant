@@ -1,4 +1,4 @@
-"""Research mode, stage 1: search, source check, resume from the cache and stop on a used-up quota."""
+"""Research mode: search, source check, prescreening, download, resume from the cache and stop on a used-up quota."""
 
 from collections.abc import AsyncGenerator
 from types import TracebackType
@@ -8,8 +8,9 @@ import pytest
 from openpyxl import load_workbook
 
 from screening_assistant.core.config import ConfigFile, load_config
-from screening_assistant.core.errors import FatalLlmError, LlmError, QuotaExceededError
+from screening_assistant.core.errors import DownloadError, FatalLlmError, LlmError, QuotaExceededError
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
+from screening_assistant.domain.download import DownloadFailure, PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision, QuoteField, ResearchFlag, ResearchQuote
 from screening_assistant.domain.result import TokenUsage
 from screening_assistant.domain.source import PeerReview, SourceBasis, SourceInfo, SubjectRank
@@ -34,10 +35,10 @@ class FakeSearcher:
         self.total_results: int | None = None
         self.calls: int = 0
 
-    async def search(self, query: str, max_results: int | None) -> AsyncGenerator[ScopusRecord]:
+    async def search(self, query: str) -> AsyncGenerator[ScopusRecord]:
         self.calls += 1
         self.total_results = self.reported_total
-        for record in self.records[:max_results]:
+        for record in self.records:
             yield record
 
 
@@ -110,6 +111,40 @@ class FakePrescreener:
         )
 
 
+class FakeDownloader:
+    """Saves a PDF of every record except the given ids; `files` stands for the temp folder."""
+
+    def __init__(self, *, closed: tuple[str, ...] = (), broken: tuple[str, ...] = (), failing: tuple[str, ...] = (), 
+                 quota_after: int | None = None, files: set[str] | None = None) -> None:
+        self.closed: tuple[str, ...] = closed
+        self.broken: tuple[str, ...] = broken
+        self.failing: tuple[str, ...] = failing
+        self.quota_after: int | None = quota_after
+        self.files: set[str] = files if files is not None else set()
+        self.fetched: list[str] = []
+        self.remaining_usd: float | None = 0.42
+
+    def has_file(self, download: PdfDownload) -> bool:
+        return download.file_name in self.files
+
+    async def fetch(self, candidate: Candidate) -> PdfDownload:
+        candidate_id: str = candidate.candidate_id
+        if self.quota_after is not None and len(self.fetched) >= self.quota_after:
+            raise QuotaExceededError("OpenAlex", detail="daily budget used up")
+        if candidate_id in self.failing:
+            raise DownloadError("OpenAlex returned HTTP 500")
+        self.fetched.append(candidate_id)
+        if candidate_id in self.closed:
+            return PdfDownload(openalex_id="W1", open_access_status="closed")
+        if candidate_id in self.broken:
+            return PdfDownload(openalex_id="W1", failure=DownloadFailure.NOT_PDF)
+        self.files.add(f"{candidate_id}.pdf")
+        return PdfDownload(
+            openalex_id="W1", open_access_status="gold", license="cc-by", file_name=f"{candidate_id}.pdf",
+            page_count=7, is_confirmed=False
+        )
+
+
 @pytest.fixture
 def config_file(write_config: ConfigWriter, screening_section: dict[str, Any]) -> ConfigFile:
     screening: dict[str, Any] = {
@@ -117,20 +152,21 @@ def config_file(write_config: ConfigWriter, screening_section: dict[str, Any]) -
         "source_check": {"enabled": True, "require_peer_reviewed": True, "min_citescore_percentile": 50}
     }
     research: dict[str, Any] = {
-        "enabled": True, "query": QUERY, "max_results": 10, "output_file": "output/research.xlsx"
+        "enabled": True, "query": QUERY, "output_file": "output/research.xlsx"
     }
     return load_config(write_config({"research": research, "screening": screening}))
 
 
 def _service(config_file: ConfigFile, searcher: FakeSearcher, checker: FakeChecker | None,
-             prescreener: "FakePrescreener | None" = None) -> ResearchService:
+             prescreener: FakePrescreener | None = None, downloader: FakeDownloader | None = None) -> ResearchService:
     return ResearchService(
         research=config_file.research,
         screening=config_file.screening,
         searcher=searcher,
         repository=_repository(config_file),
         source_checker=checker,
-        prescreener=prescreener
+        prescreener=prescreener,
+        downloader=downloader
     )
 
 
@@ -203,13 +239,12 @@ async def test_used_up_quota_stops_the_run_and_the_next_run_resumes(config_file:
 
 
 def _many_records() -> list[ScopusRecord]:
-    """Twelve records (more than max_results): every third one passes the source filter."""
+    """Twelve records: every third one passes the source filter."""
     return [make_record(n, f"{GOOD_DOI}.{n}" if n % 3 == 0 else f"{WEAK_DOI}.{n}") for n in range(1, 13)]
 
 
 async def test_limit_counts_only_kept_articles(config_file: ConfigFile) -> None:
     checker = FakeChecker()
-
     summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), checker).run(ResearchOptions(limit=2))
 
     assert summary.kept == 2
@@ -217,10 +252,9 @@ async def test_limit_counts_only_kept_articles(config_file: ConfigFile) -> None:
     assert len(checker.checked) == 6
 
 
-async def test_limit_searches_past_max_results(config_file: ConfigFile) -> None:
+async def test_limit_searches_until_enough_articles_are_kept(config_file: ConfigFile) -> None:
     summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=4))
 
-    assert config_file.research.max_results == 10
     assert summary.kept == 4
     assert summary.processed == 12
 
@@ -249,19 +283,8 @@ async def test_limit_higher_than_the_results_ends_without_searching_again(config
     assert searcher.calls == 0
 
 
-async def test_run_without_limit_after_a_limited_one_covers_max_results(config_file: ConfigFile) -> None:
-    await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=1))
-    
-    checker = FakeChecker()
-    summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), checker).run(ResearchOptions())
-
-    assert len(checker.checked) == 7
-    assert summary.status_counts.total() == 10
-
-
 async def test_workbook_shows_the_search_keywords(config_file: ConfigFile) -> None:
     await _service(config_file, FakeSearcher(_records()), FakeChecker()).run(ResearchOptions())
-
     rows: list[tuple[Any, ...]] = list(load_workbook(config_file.research.output_file)["research"].iter_rows(values_only=True))
     column: int = rows[0].index(get_research_labels(config_file.screening.output_language).search_keywords)
     assert [row[column] for row in rows[1:]] == ["<keywords>"] * 3
@@ -273,6 +296,7 @@ async def test_workbook_lists_every_record_in_search_order(config_file: ConfigFi
     workbook = load_workbook(config_file.research.output_file)
     assert workbook.sheetnames == ["research", "_run_info"]
     rows: list[tuple[Any, ...]] = list(workbook["research"].iter_rows(values_only=True))
+    
     assert [row[0] for row in rows[1:]] == ["Article 1", "Article 2", "Article 3"]
     run_info: dict[Any, Any] = dict(workbook["_run_info"].iter_rows(values_only=True)) # type: ignore
     assert run_info["Scopus query"] == QUERY
@@ -292,7 +316,6 @@ def _good_records(count: int) -> list[ScopusRecord]:
 
 async def test_prescreen_decides_only_on_records_that_pass_the_source_check(config_file: ConfigFile) -> None:
     prescreener = FakePrescreener()
-
     summary: ResearchSummary = await _service(config_file, FakeSearcher(_records()), FakeChecker(), prescreener).run(ResearchOptions())
 
     assert prescreener.decided == [GOOD_DOI]
@@ -307,6 +330,7 @@ async def test_stored_decisions_are_reused_until_the_criteria_change(config_file
 
     same = FakePrescreener()
     repeated: ResearchSummary = await _service(config_file, FakeSearcher(records), FakeChecker(), same).run(ResearchOptions())
+    
     assert same.decided == []
     assert repeated.processed == 0
     assert repeated.status_counts[CandidateStatus.EXCLUDED] == 1
@@ -322,7 +346,6 @@ async def test_stored_decisions_are_reused_until_the_criteria_change(config_file
 async def test_stopping_after_the_search_keeps_earlier_decisions(config_file: ConfigFile) -> None:
     records: list[ScopusRecord] = _good_records(1)
     await _service(config_file, FakeSearcher(records), FakeChecker(), FakePrescreener()).run(ResearchOptions())
-
     summary: ResearchSummary = await _service(config_file, FakeSearcher(records), FakeChecker()).run(ResearchOptions())
 
     assert summary.processed == 0
@@ -331,7 +354,6 @@ async def test_stopping_after_the_search_keeps_earlier_decisions(config_file: Co
 
 async def test_limit_does_not_count_articles_skipped_by_the_agent(config_file: ConfigFile) -> None:
     prescreener = FakePrescreener(skipped=(f"{GOOD_DOI}.1", f"{GOOD_DOI}.2"))
-
     summary: ResearchSummary = await _service(config_file, FakeSearcher(_good_records(6)), FakeChecker(), prescreener).run(ResearchOptions(limit=2))
 
     assert summary.kept == 2
@@ -341,7 +363,6 @@ async def test_limit_does_not_count_articles_skipped_by_the_agent(config_file: C
 async def test_limit_decides_on_articles_that_only_passed_the_source_check(config_file: ConfigFile) -> None:
     await _service(config_file, FakeSearcher(_good_records(3)), FakeChecker()).run(ResearchOptions(limit=2))
     prescreener = FakePrescreener()
-
     summary: ResearchSummary = await _service(config_file, FakeSearcher(_good_records(3)), FakeChecker(), prescreener).run(ResearchOptions(limit=2))
 
     assert len(prescreener.decided) == 2
@@ -413,3 +434,118 @@ async def test_workbook_shows_the_decision_with_flagged_quotes(config_file: Conf
     assert "Invented" in first[labels.quotes] and labels.field_names[QuoteField.ABSTRACT] in first[labels.quotes]
     assert first[labels.flags] == labels.flag_texts[ResearchFlag.UNVERIFIED_QUOTES]
     assert rows[2][rows[0].index(labels.decision)] is None
+
+
+def _ids(count: int) -> list[str]:
+    return [f"{GOOD_DOI}.{number}" for number in range(1, count + 1)]
+
+
+async def _download_run(config_file: ConfigFile, downloader: FakeDownloader | None, *, count: int = 3, limit: int = 100,
+                        prescreener: FakePrescreener | None = None) -> ResearchSummary:
+    return await _service(
+        config_file, FakeSearcher(_good_records(count)), FakeChecker(), prescreener or FakePrescreener(), downloader
+    ).run(ResearchOptions(limit=limit))
+
+
+async def test_only_included_articles_are_downloaded_and_each_gets_a_status(config_file: ConfigFile) -> None:
+    first, second, third, fourth = _ids(4)
+    downloader = FakeDownloader(closed=(second,), broken=(third,))
+
+    summary: ResearchSummary = await _download_run(
+        config_file, downloader, count=4, prescreener=FakePrescreener(skipped=(fourth,))
+    )
+
+    assert downloader.fetched == [first, second, third]
+    assert summary.downloaded == 1
+    assert summary.openalex_remaining_usd == 0.42
+    assert summary.status_counts == {
+        CandidateStatus.DOWNLOADED: 1, CandidateStatus.NO_PDF: 1, CandidateStatus.DOWNLOAD_FAILED: 1,
+        CandidateStatus.EXCLUDED: 1
+    }
+
+
+async def test_limit_counts_only_downloaded_articles(config_file: ConfigFile) -> None:
+    downloader = FakeDownloader(closed=tuple(_ids(2)))
+    summary: ResearchSummary = await _download_run(config_file, downloader, count=6, limit=2)
+
+    assert summary.kept == 2
+    assert downloader.fetched == _ids(4)
+
+
+async def test_articles_included_by_an_earlier_run_are_downloaded_later(config_file: ConfigFile) -> None:
+    await _download_run(config_file, None, limit=2)
+    prescreener = FakePrescreener()
+    downloader = FakeDownloader()
+    summary: ResearchSummary = await _download_run(config_file, downloader, limit=2, prescreener=prescreener)
+
+    assert prescreener.decided == []
+    assert downloader.fetched == _ids(2)
+    assert summary.kept == 2
+
+
+async def test_second_run_downloads_only_files_missing_from_temp(config_file: ConfigFile) -> None:
+    first, second, third = _ids(3)
+    downloader = FakeDownloader(closed=(third,))
+    await _download_run(config_file, downloader)
+    repeated = FakeDownloader(files=downloader.files)
+    summary: ResearchSummary = await _download_run(config_file, repeated)
+    
+    assert repeated.fetched == []
+    assert summary.processed == 0
+    incomplete = FakeDownloader(files={f"{first}.pdf"})
+    await _download_run(config_file, incomplete)
+    assert incomplete.fetched == [second]
+
+
+async def test_openalex_budget_stops_the_run_and_the_next_run_continues(config_file: ConfigFile) -> None:
+    downloader = FakeDownloader(quota_after=1)
+    summary: ResearchSummary = await _download_run(config_file, downloader)
+    assert summary.stopped_reason is not None and "OpenAlex" in summary.stopped_reason
+    assert summary.status_counts[CandidateStatus.PRESCREENED] == 1
+
+    prescreener = FakePrescreener()
+    later = FakeDownloader(files=downloader.files)
+    await _download_run(config_file, later, prescreener=prescreener)
+    assert later.fetched == _ids(3)[1:]
+    assert prescreener.decided == _ids(3)[2:]
+
+
+async def test_server_error_keeps_the_article_for_the_next_run(config_file: ConfigFile) -> None:
+    first: str = _ids(1)[0]
+    downloader = FakeDownloader(failing=(first,))
+    summary: ResearchSummary = await _download_run(config_file, downloader)
+    assert list(summary.errors) == [first]
+    assert summary.downloaded == 2
+
+    retry = FakeDownloader(files=downloader.files)
+    await _download_run(config_file, retry)
+    assert retry.fetched == [first]
+
+
+async def test_changed_criteria_decide_again_without_a_second_download(config_file: ConfigFile) -> None:
+    first, second = _ids(2)
+    downloader = FakeDownloader()
+    await _download_run(config_file, downloader, count=2)
+
+    later = FakeDownloader(files=downloader.files)
+    summary: ResearchSummary = await _download_run(
+        config_file, later, count=2, prescreener=FakePrescreener(fingerprint="v2", skipped=(first,))
+    )
+
+    assert later.fetched == []
+    assert summary.status_counts == {CandidateStatus.EXCLUDED: 1, CandidateStatus.DOWNLOADED: 1}
+
+
+async def test_workbook_shows_the_pdf_its_license_and_a_warning(config_file: ConfigFile) -> None:
+    await _download_run(config_file, FakeDownloader(), count=1)
+    workbook = load_workbook(config_file.research.output_file)
+    labels = get_research_labels(config_file.screening.output_language)
+    rows: list[tuple[Any, ...]] = list(workbook["research"].iter_rows(values_only=True))
+    
+    row: dict[str, Any] = dict(zip(rows[0], rows[1], strict=True))
+    assert f"{GOOD_DOI}.1.pdf (7" in row[labels.pdf] and labels.pdf_unconfirmed in row[labels.pdf]
+    assert row[labels.pdf_license] == "gold, cc-by"
+    run_info: dict[Any, Any] = dict(workbook["_run_info"].iter_rows(values_only=True)) # type: ignore
+    
+    assert run_info["PDFs downloaded in this run"] == 1
+    assert run_info["OpenAlex budget left (USD)"] == 0.42

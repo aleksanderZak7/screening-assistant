@@ -49,3 +49,15 @@ def test_plain_screening_has_no_default_limit(write_config: ConfigWriter, screen
 
     assert result.exit_code == 0, result.output
     assert [options.limit for options in received] == [None]
+
+
+def test_download_needs_an_openalex_key(write_config: ConfigWriter, screening_section: dict[str, Any],
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCOPUS_API_KEY", "test")
+    monkeypatch.setenv("OPENALEX_API_KEY", '')
+    research: dict[str, Any] = {"enabled": True, "query": "TITLE(x)", "prescreen": {"context": "<Description of the review>"}}
+
+    result = CliRunner().invoke(cli.app, ["run", str(write_config({"research": research, "screening": screening_section}))])
+
+    assert result.exit_code == cli.EXIT_USAGE_ERROR
+    assert "OpenAlex API key" in result.output
