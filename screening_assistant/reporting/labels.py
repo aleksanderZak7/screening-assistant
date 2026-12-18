@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from screening_assistant.domain.assessment import Confidence
 from screening_assistant.domain.candidate import CandidateStatus
+from screening_assistant.domain.download import DownloadFailure
 from screening_assistant.domain.prescreen import QuoteField, ResearchFlag
 from screening_assistant.domain.result import Flag, FlagCode
 from screening_assistant.domain.source import (
@@ -220,6 +221,12 @@ class ResearchLabels:
     field_names: dict[QuoteField, str]
     flag_texts: dict[ResearchFlag, str]
     status_texts: dict[CandidateStatus, str]
+    pdf: str
+    pdf_license: str
+    pdf_pages: str
+    pdf_unconfirmed: str
+    pdf_no_text: str
+    failure_texts: dict[DownloadFailure, str]
 
 
 POLISH_RESEARCH = ResearchLabels(
@@ -256,6 +263,16 @@ POLISH_RESEARCH = ResearchLabels(
         CandidateStatus.ACCEPTED: "zaakceptowany",
         CandidateStatus.REJECTED: "odrzucony",
         CandidateStatus.FAILED: "błąd"
+    },
+    pdf="PDF (OpenAlex)",
+    pdf_license="Dostęp i licencja PDF",
+    pdf_pages="str.",
+    pdf_unconfirmed="UWAGA: na pierwszych stronach nie ma DOI ani tytułu ze Scopus - może to być inna wersja (np. preprint) lub inny artykuł",
+    pdf_no_text="UWAGA: PDF bez warstwy tekstowej (skan)",
+    failure_texts={
+        DownloadFailure.NOT_PDF: "pobrany plik nie jest PDF-em",
+        DownloadFailure.TOO_LARGE: "plik większy niż research.max_pdf_mb",
+        DownloadFailure.UNREADABLE: "PDF uszkodzony lub zabezpieczony hasłem"
     }
 )
 
@@ -293,6 +310,16 @@ ENGLISH_RESEARCH = ResearchLabels(
         CandidateStatus.ACCEPTED: "accepted",
         CandidateStatus.REJECTED: "rejected",
         CandidateStatus.FAILED: "error"
+    },
+    pdf="PDF (OpenAlex)",
+    pdf_license="PDF access and license",
+    pdf_pages="pages",
+    pdf_unconfirmed="WARNING: the first pages show neither the DOI nor the Scopus title - it may be another version (e.g. a preprint) or another article",
+    pdf_no_text="WARNING: the PDF has no text layer (scan)",
+    failure_texts={
+        DownloadFailure.NOT_PDF: "the downloaded file is not a PDF",
+        DownloadFailure.TOO_LARGE: "file larger than research.max_pdf_mb",
+        DownloadFailure.UNREADABLE: "PDF damaged or password-protected"
     }
 )
 

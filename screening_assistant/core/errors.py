@@ -23,6 +23,10 @@ class SourceLookupError(ScreeningError):
     """Raised when a bibliographic service (Crossref, Scopus) cannot be queried for one article."""
 
 
+class DownloadError(ScreeningError):
+    """Raised when one article's PDF cannot be downloaded now (network or server error); worth trying again later."""
+
+
 class LlmError(ScreeningError):
     """Raised when the LLM call for one article fails (refusal, truncated reply, provider error)."""
 

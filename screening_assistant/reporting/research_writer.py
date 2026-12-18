@@ -10,6 +10,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
+from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.search_query import extract_search_keywords
 from screening_assistant.domain.source import SourceInfo
@@ -41,7 +42,7 @@ def build_research_headers(screening: AppConfig, labels: Labels, research_labels
         labels.title, labels.year, labels.source_venue, research_labels.document_type, labels.doi,
         research_labels.open_access, research_labels.search_keywords, labels.keywords, labels.abstract,
         research_labels.status, research_labels.decision, research_labels.reason, research_labels.quotes,
-        research_labels.flags
+        research_labels.flags, research_labels.pdf, research_labels.pdf_license
     ]
     if screening.source_check.enabled:
         headers.extend([labels.peer_review, labels.citescore, labels.subject_ranks, labels.source_filter])
@@ -71,6 +72,23 @@ def _decision_columns(decision: PrescreenDecision | None, labels: Labels,
     ]
 
 
+def _download_columns(download: PdfDownload | None, research_labels: ResearchLabels) -> list[CellValue]:
+    """The saved file (or why it was rejected) and how open the article is."""
+    if download is None:
+        return ['', '']
+    lines: list[str] = []
+    if download.failure is not None:
+        lines.append(research_labels.failure_texts[download.failure])
+    elif download.file_name is not None:
+        lines.append(f"{download.file_name} ({download.page_count} {research_labels.pdf_pages})")
+        if download.is_confirmed is None:
+            lines.append(research_labels.pdf_no_text)
+        elif not download.is_confirmed:
+            lines.append(research_labels.pdf_unconfirmed)
+    access: list[str] = [value for value in (download.open_access_status, download.license) if value]
+    return ['\n'.join(lines), ', '.join(access)]
+
+
 def _source_columns(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
     if info is None:
         return ['', '', '']
@@ -96,7 +114,8 @@ def build_research_row(candidate: Candidate, search_keywords: str, screening: Ap
         KEYWORD_JOINER.join(record.keywords),
         truncate(record.abstract or ''),
         research_labels.status_texts[candidate.status],
-        *_decision_columns(candidate.prescreen, labels, research_labels)
+        *_decision_columns(candidate.prescreen, labels, research_labels),
+        *_download_columns(candidate.download, research_labels)
     ]
     if screening.source_check.enabled:
         row.extend(_source_columns(candidate.source, labels))
@@ -156,8 +175,7 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         ("Run started at", summary.started_at.isoformat(timespec="seconds")),
         ("Scopus query", research.query),
         ("Search keywords", extract_search_keywords(research.query)),
-        ("Max results", research.max_results if summary.limit is None else "- (--limit used)"),
-        ("Limit of kept articles (--limit)", summary.limit if summary.limit is not None else '-'),
+        ("Limit of kept articles (--limit)", summary.limit),
         ("Kept articles", summary.kept),
         ("Searched at", summary.searched_at or '-'),
         ("Results in Scopus", summary.total_results if summary.total_results is not None else '-'),
@@ -171,6 +189,11 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         ("Source check", describe_source_check(screening)),
         ("Prescreen model", next((c.prescreen.model for c in candidates if c.prescreen is not None), '-')),
         ("Prescreen tokens in this run (in / out)", f"{summary.prompt_tokens:,} / {summary.completion_tokens:,}"),
+        ("PDFs downloaded in this run", summary.downloaded),
+        (
+            "OpenAlex budget left (USD)",
+            summary.openalex_remaining_usd if summary.openalex_remaining_usd is not None else '-' # type: ignore
+        ),
         ("Stopped", summary.stopped_reason or '-'),
         *((f"ERROR: {candidate_id}", message) for candidate_id, message in summary.errors.items())
     ]

@@ -33,6 +33,7 @@ from screening_assistant.repositories.result_repository import JsonResultReposit
 from screening_assistant.services.claude_code_assessor import ClaudeCodeAssessor
 from screening_assistant.services.claude_code_prescreener import ClaudeCodePrescreener
 from screening_assistant.services.estimate_service import Estimate, estimate_run
+from screening_assistant.services.pdf_downloader import OpenAlexDownloader
 from screening_assistant.services.prescreener import ApiPrescreener, Prescreener, prescreen_llm_config
 from screening_assistant.services.research_service import (
     DEFAULT_KEPT_LIMIT,
@@ -51,6 +52,7 @@ from screening_assistant.services.screening_service import (
 from screening_assistant.services.trim_service import TrimOutcome, default_trim_dir, export_trimmed_pdfs
 from screening_assistant.services.workbook_service import save_workbook
 from screening_assistant.sources.checker import SourceChecker
+from screening_assistant.sources.openalex import OpenAlexClient
 from screening_assistant.sources.scopus_search import ScopusSearchClient
 
 app = typer.Typer(add_completion=False, help="LLM agent (MCP) for merit-based screening of scientific articles.")
@@ -61,7 +63,10 @@ EXIT_INTERRUPTED: int = 130
 CANDIDATE_STYLES: dict[CandidateStatus, str] = {
     CandidateStatus.SOURCE_CHECKED: "green",
     CandidateStatus.PRESCREENED: "green",
+    CandidateStatus.DOWNLOADED: "green",
     CandidateStatus.EXCLUDED: "yellow",
+    CandidateStatus.NO_PDF: "yellow",
+    CandidateStatus.DOWNLOAD_FAILED: "red",
     CandidateStatus.SCREENED_OUT: "yellow",
     CandidateStatus.NO_DOI: "yellow",
     CandidateStatus.FAILED: "red"
@@ -168,11 +173,15 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
         console.print(f"Tokens: {summary.prompt_tokens:,} in / {summary.completion_tokens:,} out.")
     for candidate_id, message in summary.errors.items():
         console.print(f"[red]\t{candidate_id}: {message}[/red]")
-    if summary.limit is not None:
-        console.print(f"Kept articles: {summary.kept} of the requested {summary.limit}.")
+    if summary.openalex_remaining_usd is not None:
+        console.print(
+            f"PDFs downloaded in this run: {summary.downloaded}. "
+            f"OpenAlex budget left: ${summary.openalex_remaining_usd:.2f}."
+        )
+    console.print(f"Kept articles: {summary.kept} of the requested {summary.limit}.")
     if summary.stopped_reason:
         console.print(f"[yellow]Stopped: {summary.stopped_reason}. Run again to continue.[/yellow]")
-    elif summary.limit is not None and summary.kept < summary.limit:
+    elif summary.kept < summary.limit:
         console.print("[yellow]Scopus has no more results for this query.[/yellow]")
     console.print(f"Workbook: [bold]{output_file}[/bold]")
 
@@ -201,11 +210,18 @@ def _build_prescreener(config_file: ConfigFile, config_path: Path, repository: J
 
 
 async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_key: str, repository: JsonCandidateRepository,
-                    prescreener: Prescreener | None, options: ResearchOptions) -> ResearchSummary:
+                    prescreener: Prescreener | None, openalex_api_key: str | None,
+                    options: ResearchOptions) -> ResearchSummary:
+    """Run the pipeline; without an OpenAlex key it ends before the download."""
     async with httpx2.AsyncClient(timeout=screening.source_check.timeout_seconds) as http:
         checker: SourceChecker | None = (
             SourceChecker(screening.source_check, scopus_api_key, http=http)
             if screening.source_check.enabled
+            else None
+        )
+        downloader: OpenAlexDownloader | None = (
+            OpenAlexDownloader(OpenAlexClient(http, openalex_api_key), screening.articles_dir, research.max_pdf_mb)
+            if openalex_api_key is not None
             else None
         )
         service = ResearchService(
@@ -215,13 +231,14 @@ async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_k
             repository=repository,
             source_checker=checker,
             prescreener=prescreener,
+            downloader=downloader,
             on_progress=_print_candidate
         )
         return await service.run(options)
 
 
 def _run_research(config_file: ConfigFile, config_path: Path, stop_after: ResearchStage | None, options: ResearchOptions) -> None:
-    """Research mode: Scopus search, source check and prescreening (download and screening follow in later stages)."""
+    """Research mode: Scopus search, source check, prescreening and PDF download (screening is added later)."""
     research: ResearchConfig = config_file.research
     screening: AppConfig = config_file.screening
     scopus_api_key: str | None = screening.source_check.resolve_scopus_api_key()
@@ -232,6 +249,15 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
         )
         raise typer.Exit(code=EXIT_USAGE_ERROR)
     repository = JsonCandidateRepository(research_cache_dir(screening.resolved_cache_dir))
+    openalex_api_key: str | None = None
+    if stop_after not in (ResearchStage.SEARCH, ResearchStage.PRESCREEN):
+        openalex_api_key = research.resolve_openalex_api_key()
+        if openalex_api_key is None:
+            console.print(
+                "[red]Downloading PDFs needs a free OpenAlex API key: research.openalex_api_key in config.json or "
+                "OPENALEX_API_KEY; or stop before this step with --stop-after prescreen.[/red]"
+            )
+            raise typer.Exit(code=EXIT_USAGE_ERROR)
     prescreener: Prescreener | None = None
     if stop_after != ResearchStage.SEARCH:
         try:
@@ -240,15 +266,14 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
             console.print(f"[red]{e}[/red]")
             raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     screening.articles_dir.mkdir(parents=True, exist_ok=True)
-    scope: str = (
-        f"until {options.limit} articles are kept" if options.limit is not None else f"max {research.max_results} records"
-    )
-    console.print(f"Research: [bold]{research.query}[/bold] ({scope})")
+    console.print(f"Research: [bold]{research.query}[/bold] (until {options.limit} articles are kept)")
     if prescreener is not None:
         console.print(f"Prescreening: [bold]{PRESCREEN_MODEL}[/bold] ({screening.llm.provider.value})")
+    if openalex_api_key is not None:
+        console.print(f"PDFs: [bold]{screening.articles_dir}[/bold]")
     try:
         summary: ResearchSummary = asyncio.run(
-            _research(research, screening, scopus_api_key, repository, prescreener, options)
+            _research(research, screening, scopus_api_key, repository, prescreener, openalex_api_key, options)
         )
     except KeyboardInterrupt:
         console.print("[yellow]Interrupted - finished steps are stored; run again to continue.[/yellow]")
@@ -257,7 +282,7 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     _print_research_summary(summary, research.output_file)
-    console.print("[dim]Download and screening of the candidates come in the next stages.[/dim]")
+    console.print("[dim]Screening of the downloaded articles comes in the next stage.[/dim]")
     if summary.stopped_reason or summary.errors:
         raise typer.Exit(code=1)
 
@@ -410,7 +435,7 @@ def _print_research(research: ResearchConfig) -> None:
     prescreen: PrescreenConfig = research.prescreen
     console.print("[bold]Research[/bold]: on (screening.articles_dir is replaced by the temp folder)")
     console.print(f"Scopus query: {research.query}")
-    console.print(f"Max results: {research.max_results}\tmax PDF size: {research.max_pdf_mb:g} MB")
+    console.print(f"Max PDF size: {research.max_pdf_mb:g} MB")
     console.print(f"Output: {research.output_file}")
     console.print(f"OpenAlex key: {'yes' if has_key else 'no'}")
     console.print(

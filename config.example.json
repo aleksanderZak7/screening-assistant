@@ -2,7 +2,6 @@
   "research": {
     "enabled": false,
     "query": "TITLE-ABS-KEY(\"your topic\" AND \"your method\") AND PUBYEAR > 2018 AND DOCTYPE(ar OR cp OR re)",
-    "max_results": 200,
     "prescreen": {
       "context": "One or two sentences on what kind of work you are looking for, judged only from the title, keywords and abstract.",
       "accept": [

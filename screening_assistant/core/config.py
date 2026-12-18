@@ -18,7 +18,6 @@ DEFAULT_MAX_STEPS: int = 15
 DEFAULT_QUOTE_FIX_ROUNDS: int = 2
 DEFAULT_QUOTE_THRESHOLD: float = 90.0
 DEFAULT_CLAUDE_CODE_TIMEOUT_SECONDS: float = 1800.0
-DEFAULT_RESEARCH_MAX_RESULTS: int = 200
 DEFAULT_MAX_PDF_MB: float = 50.0
 DEFAULT_RESEARCH_OUTPUT_FILE: Path = Path("output") / "research.xlsx"
 
@@ -159,7 +158,6 @@ class ResearchConfig(StrictModel):
 
     enabled: bool = False
     query: str = ''
-    max_results: int = Field(default=DEFAULT_RESEARCH_MAX_RESULTS, ge=1)
     prescreen: PrescreenConfig = Field(default_factory=PrescreenConfig)
     output_file: Path = DEFAULT_RESEARCH_OUTPUT_FILE
     openalex_api_key: str | None = None

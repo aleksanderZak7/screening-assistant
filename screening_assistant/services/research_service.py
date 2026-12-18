@@ -10,17 +10,24 @@ from types import TracebackType
 from typing import Protocol, Self
 
 from screening_assistant.core.config import AppConfig, ResearchConfig
-from screening_assistant.core.errors import ArticleProcessingError, FatalLlmError, LlmError, QuotaExceededError
+from screening_assistant.core.errors import (
+    ArticleProcessingError,
+    DownloadError,
+    FatalLlmError,
+    LlmError,
+    QuotaExceededError,
+)
 from screening_assistant.domain.candidate import (
-    KEPT_STATUSES,
     Candidate,
     CandidateStatus,
     ResearchSummary,
     ScopusRecord,
 )
+from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.source import SourceBasis, SourceInfo, SourceRejection
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, SearchSnapshot
+from screening_assistant.services.pdf_downloader import PdfDownloader
 from screening_assistant.services.prescreener import Prescreener
 from screening_assistant.services.workbook_service import save_research_workbook
 from screening_assistant.sources.checker import screen_source
@@ -35,7 +42,10 @@ REVIEWED_STATUSES: frozenset[CandidateStatus] = frozenset(
         CandidateStatus.SOURCE_CHECKED,
         CandidateStatus.SCREENED_OUT,
         CandidateStatus.PRESCREENED,
-        CandidateStatus.EXCLUDED
+        CandidateStatus.EXCLUDED,
+        CandidateStatus.DOWNLOADED,
+        CandidateStatus.NO_PDF,
+        CandidateStatus.DOWNLOAD_FAILED
     }
 )
 MAX_CONSECUTIVE_FAILURES: int = 3
@@ -44,16 +54,17 @@ DEFAULT_KEPT_LIMIT: int = 100
 
 
 class ResearchStage(StrEnum):
-    """The last step `run --stop-after` performs (later stages add download)."""
+    """The last step `run --stop-after` performs."""
 
     SEARCH = "search"
     PRESCREEN = "prescreen"
+    DOWNLOAD = "download"
 
 
 class RecordSearcher(Protocol):
     total_results: int | None
 
-    def search(self, query: str, max_results: int | None) -> AsyncGenerator[ScopusRecord]: ...
+    def search(self, query: str) -> AsyncGenerator[ScopusRecord]: ...
 
 
 class SourceVerifier(Protocol):
@@ -74,7 +85,7 @@ class ResearchOptions:
     """`limit` is the number of kept articles to collect - dropped ones (e.g. by the source filter) do not count."""
 
     should_refresh_search: bool = False
-    limit: int | None = None
+    limit: int = DEFAULT_KEPT_LIMIT
 
 
 @dataclass
@@ -100,30 +111,43 @@ def record_text(record: ScopusRecord) -> str:
     return '\n'.join(part for part in (record.title, record.abstract or '') if part)
 
 
+def _with_download(candidate: Candidate, download: PdfDownload) -> Candidate:
+    status: CandidateStatus = CandidateStatus.NO_PDF
+    if download.file_name is not None:
+        status = CandidateStatus.DOWNLOADED
+    elif download.failure is not None:
+        status = CandidateStatus.DOWNLOAD_FAILED
+    return candidate.model_copy(update={"status": status, "download": download, "updated_at": _now()})
+
+
 def _with_decision(candidate: Candidate, decision: PrescreenDecision) -> Candidate:
     status: CandidateStatus = CandidateStatus.PRESCREENED if decision.include else CandidateStatus.EXCLUDED
     return candidate.model_copy(update={"status": status, "prescreen": decision, "updated_at": _now()})
 
 
 class ResearchService:
-    """Runs the steps it is given the tools for: without a prescreener it stops after the source check."""
+    """Runs the steps it is given the tools for: source check, prescreening and download."""
 
     def __init__(self, research: ResearchConfig, screening: AppConfig, searcher: RecordSearcher,
                  repository: JsonCandidateRepository, source_checker: SourceVerifier | None = None,
-                 prescreener: Prescreener | None = None, on_progress: ProgressCallback | None = None) -> None:
+                 prescreener: Prescreener | None = None, downloader: PdfDownloader | None = None,
+                 on_progress: ProgressCallback | None = None) -> None:
         self.research: ResearchConfig = research
         self.screening: AppConfig = screening
         self.searcher: RecordSearcher = searcher
         self.repository: JsonCandidateRepository = repository
         self.source_checker: SourceVerifier | None = source_checker
         self.prescreener: Prescreener | None = prescreener
+        self.downloader: PdfDownloader | None = downloader
         self.on_progress: ProgressCallback | None = on_progress
 
     async def run(self, options: ResearchOptions) -> ResearchSummary:
         """Take the query's records one by one (saved ones first, then new ones from Scopus) through the pipeline."""
         summary = ResearchSummary(started_at=datetime.now(), limit=options.limit)
         if self.prescreener is not None:
-            summary.kept_statuses = KEPT_STATUSES - {CandidateStatus.SOURCE_CHECKED}
+            summary.kept_statuses -= {CandidateStatus.SOURCE_CHECKED}
+        if self.downloader is not None:
+            summary.kept_statuses -= {CandidateStatus.SOURCE_CHECKED, CandidateStatus.PRESCREENED}
         scan: SearchScan = self._start_scan(options)
         
         try:
@@ -143,6 +167,7 @@ class ResearchService:
         finally:
             summary.searched_at = scan.searched_at
             summary.total_results = scan.total_results
+            summary.openalex_remaining_usd = self.downloader.remaining_usd if self.downloader is not None else None
             summary.is_from_snapshot = not scan.is_searched and scan.searched_at is not None
             candidates: list[Candidate] = self._load_candidates(scan.visited_ids)
             save_research_workbook(self.research, self.screening, candidates, summary)
@@ -162,19 +187,15 @@ class ResearchService:
             is_exhausted=saved.is_exhausted
         )
 
-    def _is_done(self, scan: SearchScan, summary: ResearchSummary) -> bool:
-        if summary.limit is not None:
-            return summary.kept >= summary.limit
-        return len(scan.visited_ids) >= self.research.max_results
+    def _is_done(self, summary: ResearchSummary) -> bool:
+        return summary.kept >= summary.limit
 
     def _needs_search(self, scan: SearchScan, summary: ResearchSummary) -> bool:
-        if scan.is_exhausted or self._is_done(scan, summary):
-            return False
-        return summary.limit is not None or scan.scanned < self.research.max_results
+        return not scan.is_exhausted and not self._is_done(summary)
 
     async def _process_saved(self, scan: SearchScan, summary: ResearchSummary) -> None:
         for candidate_id in scan.known_ids:
-            if self._is_done(scan, summary):
+            if self._is_done(summary):
                 return
             candidate: Candidate | None = self.repository.find(candidate_id)
             if candidate is not None:
@@ -182,10 +203,9 @@ class ResearchService:
 
     async def _process_search(self, scan: SearchScan, summary: ResearchSummary) -> None:
         """Read the query from its first result, skipping known records; what was read is saved even on an error."""
-        max_results: int | None = None if summary.limit is not None else self.research.max_results
         read: int = 0
         try:
-            async with aclosing(self.searcher.search(self.research.query, max_results)) as records:
+            async with aclosing(self.searcher.search(self.research.query)) as records:
                 async for record in records:
                     read += 1
                     scan.is_searched = True
@@ -199,11 +219,11 @@ class ResearchService:
                     scan.known_ids[record.candidate_id] = None
                     await self._process(candidate, scan, summary)
                     
-                    if summary.limit is not None and self._is_done(scan, summary):
+                    if self._is_done(summary):
                         break
                 else:
                     scan.is_searched = True
-                    scan.is_exhausted = max_results is None or read < max_results
+                    scan.is_exhausted = True
         finally:
             if scan.is_searched:
                 scan.scanned = max(scan.scanned, read)
@@ -241,7 +261,7 @@ class ResearchService:
                     self.on_progress(updated)
         except FatalLlmError:
             raise
-        except (LlmError, ArticleProcessingError) as e:
+        except (LlmError, ArticleProcessingError, DownloadError) as e:
             summary.errors[candidate_id] = str(e)
             logger.error(f"{candidate_id}: {e}")
             scan.consecutive_failures += 1
@@ -268,10 +288,25 @@ class ResearchService:
                 
             if decision is not None:
                 result = _with_decision(result, decision)
+        if result.status == CandidateStatus.PRESCREENED:
+            result = await self._download(result, summary)
         if result.model_copy(update={"updated_at": candidate.updated_at}) == candidate:
             return candidate
         self.repository.save(result)
         return result
+
+    async def _download(self, candidate: Candidate, summary: ResearchSummary) -> Candidate:
+        """Get the PDF, unless an earlier run did; a saved PDF that is gone from the temp folder is fetched again."""
+        download: PdfDownload | None = candidate.download
+        if self.downloader is not None and (
+            download is None or (download.file_name is not None and not self.downloader.has_file(download))
+        ):
+            # Saved first, so the decision is not paid for again when the download fails.
+            self.repository.save(candidate)
+            download = await self.downloader.fetch(candidate)
+            if download.file_name is not None:
+                summary.downloaded += 1
+        return candidate if download is None else _with_download(candidate, download)
 
     def _load_candidates(self, candidate_ids: list[str]) -> list[Candidate]:
         found: list[Candidate | None] = [self.repository.find(candidate_id) for candidate_id in candidate_ids]

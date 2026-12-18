@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.source import SourceInfo, SourceRejection
 
@@ -89,6 +90,7 @@ class Candidate(BaseModel):
     source: SourceInfo | None = None
     source_rejection: SourceRejection | None = None
     prescreen: PrescreenDecision | None = None
+    download: PdfDownload | None = None
     updated_at: str
 
     @property
@@ -109,11 +111,13 @@ class ResearchSummary:
     total_results: int | None = None
     is_from_snapshot: bool = False
     processed: int = 0
-    limit: int | None = None
-    # A run that goes past the source check leaves SOURCE_CHECKED out -> article still waits for a decision
+    limit: int = 0
+    # Articles waiting for a later step of this run do not count, e.g. SOURCE_CHECKED in a run that prescreens
     kept_statuses: frozenset[CandidateStatus] = KEPT_STATUSES
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    downloaded: int = 0
+    openalex_remaining_usd: float | None = None
     stopped_reason: str | None = None
     status_counts: Counter[CandidateStatus] = field(default_factory=Counter)
     errors: dict[str, str] = field(default_factory=dict)

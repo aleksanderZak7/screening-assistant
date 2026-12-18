@@ -14,7 +14,7 @@ from screening_assistant.sources.rate_limits import Sleep, get_with_backoff, rai
 from screening_assistant.sources.scopus import HTTP_AUTH_ERRORS, HTTP_OK, as_list
 
 SCOPUS_SEARCH_URL: str = "https://api.elsevier.com/content/search/scopus"
-# view=COMPLETE allows at most 25 records per request.
+# view=COMPLETE allows at most 25 records per request
 PAGE_SIZE: int = 25
 FIRST_CURSOR: str = '*'
 SCOPUS_RECORD_LINK: str = "scopus"
@@ -143,8 +143,8 @@ class ScopusSearchClient:
             raise SourceLookupError(f"Scopus Search returned HTTP {response.status_code}: {response.text[:200]}")
         return parse_page(response.json())
 
-    async def search(self, query: str, max_results: int | None) -> AsyncGenerator[ScopusRecord]:
-        """Yield up to max_results records (None: all) in relevance order; total_results is set after the first page.
+    async def search(self, query: str) -> AsyncGenerator[ScopusRecord]:
+        """Yield every record in relevance order, page by page; total_results is set after the first page.
 
         Raises:
             ConfigError: When the first page has records but none of them has an abstract - view=COMPLETE is
@@ -152,11 +152,9 @@ class ScopusSearchClient:
             QuotaExceededError, SourceLookupError: As in fetch_page.
         """
         cursor: str | None = FIRST_CURSOR
-        yielded: int = 0
         is_first_page: bool = True
-        while cursor is not None and (max_results is None or yielded < max_results):
-            count: int = PAGE_SIZE if max_results is None else min(PAGE_SIZE, max_results - yielded)
-            page: SearchPage = await self.fetch_page(query, cursor, count)
+        while cursor is not None:
+            page: SearchPage = await self.fetch_page(query, cursor, PAGE_SIZE)
             if is_first_page:
                 self.total_results = page.total_results
                 if page.records and not any(record.abstract for record in page.records):
@@ -165,7 +163,6 @@ class ScopusSearchClient:
                         "institutional token); research mode cannot prescreen without abstracts"
                     )
                 is_first_page = False
-            for record in page.records[:count]:
+            for record in page.records:
                 yield record
-                yielded += 1
             cursor = page.next_cursor
