@@ -1,7 +1,6 @@
 """Research mode, stage 1: search, source check, resume from the cache and stop on a used-up quota."""
 
-from collections.abc import AsyncIterator
-from pathlib import Path
+from collections.abc import AsyncGenerator
 from types import TracebackType
 from typing import Any, Self
 
@@ -12,6 +11,7 @@ from screening_assistant.core.config import ConfigFile, load_config
 from screening_assistant.core.errors import QuotaExceededError
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
 from screening_assistant.domain.source import PeerReview, SourceBasis, SourceInfo, SubjectRank
+from screening_assistant.reporting.labels import get_research_labels
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, research_cache_dir
 from screening_assistant.services.research_service import ResearchOptions, ResearchService
 from tests.conftest import ConfigWriter
@@ -32,7 +32,7 @@ class FakeSearcher:
         self.total_results: int | None = None
         self.calls: int = 0
 
-    async def search(self, query: str, max_results: int) -> AsyncIterator[ScopusRecord]:
+    async def search(self, query: str, max_results: int | None) -> AsyncGenerator[ScopusRecord]:
         self.calls += 1
         self.total_results = self.reported_total
         for record in self.records[:max_results]:
@@ -40,7 +40,7 @@ class FakeSearcher:
 
 
 class FakeChecker:
-    """Returns a high percentile for GOOD_DOI and a low one for any other DOI; can run out of quota."""
+    """Returns a high percentile for GOOD_DOI (and DOIs starting with it) and a low one for any other DOI; can run out of quota."""
 
     def __init__(self, quota_after: int | None = None) -> None:
         self.checked: list[str] = []
@@ -60,7 +60,7 @@ class FakeChecker:
         assert doi is not None
         self.checked.append(doi)
         self.trusted.append(is_doi_trusted)
-        percentile: int = 90 if doi == GOOD_DOI else 10
+        percentile: int = 90 if doi.startswith(GOOD_DOI) else 10
         return SourceInfo(
             doi=doi,
             is_doi_confirmed=is_doi_trusted,
@@ -163,16 +163,69 @@ async def test_used_up_quota_stops_the_run_and_the_next_run_resumes(config_file:
     assert checker.checked == [WEAK_DOI]
 
 
-async def test_limit_processes_only_the_first_candidates(config_file: ConfigFile) -> None:
+def _many_records() -> list[ScopusRecord]:
+    """Twelve records (more than max_results): every third one passes the source filter."""
+    return [make_record(n, f"{GOOD_DOI}.{n}" if n % 3 == 0 else f"{WEAK_DOI}.{n}") for n in range(1, 13)]
+
+
+async def test_limit_counts_only_kept_articles(config_file: ConfigFile) -> None:
     checker = FakeChecker()
 
-    summary: ResearchSummary = await _service(config_file, FakeSearcher(_records()), checker).run(
-        ResearchOptions(limit=1)
-    )
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), checker).run(ResearchOptions(limit=2))
 
-    assert summary.processed == 1
-    assert checker.checked == [GOOD_DOI]
-    assert summary.status_counts[CandidateStatus.FOUND] == 2
+    assert summary.kept == 2
+    assert summary.status_counts[CandidateStatus.SCREENED_OUT] == 4
+    assert len(checker.checked) == 6
+
+
+async def test_limit_searches_past_max_results(config_file: ConfigFile) -> None:
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=4))
+
+    assert config_file.research.max_results == 10
+    assert summary.kept == 4
+    assert summary.processed == 12
+
+
+async def test_same_limit_again_makes_no_calls_and_a_higher_one_continues(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=2))
+
+    searcher = FakeSearcher(_many_records())
+    checker = FakeChecker()
+    repeated: ResearchSummary = await _service(config_file, searcher, checker).run(ResearchOptions(limit=2))
+    assert (searcher.calls, checker.checked, repeated.kept) == (0, [], 2)
+
+    extended: ResearchSummary = await _service(config_file, searcher, checker).run(ResearchOptions(limit=3))
+    assert searcher.calls == 1
+    assert checker.checked == [f"{WEAK_DOI}.7", f"{WEAK_DOI}.8", f"{GOOD_DOI}.9"]
+    assert extended.kept == 3
+
+
+async def test_limit_higher_than_the_results_ends_without_searching_again(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=50))
+    searcher = FakeSearcher(_many_records())
+
+    summary: ResearchSummary = await _service(config_file, searcher, FakeChecker()).run(ResearchOptions(limit=50))
+
+    assert summary.kept == 4
+    assert searcher.calls == 0
+
+
+async def test_run_without_limit_after_a_limited_one_covers_max_results(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=1))
+    
+    checker = FakeChecker()
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_many_records()), checker).run(ResearchOptions())
+
+    assert len(checker.checked) == 7
+    assert summary.status_counts.total() == 10
+
+
+async def test_workbook_shows_the_search_keywords(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_records()), FakeChecker()).run(ResearchOptions())
+
+    rows: list[tuple[Any, ...]] = list(load_workbook(config_file.research.output_file)["research"].iter_rows(values_only=True))
+    column: int = rows[0].index(get_research_labels(config_file.screening.output_language).search_keywords)
+    assert [row[column] for row in rows[1:]] == ["triage"] * 3
 
 
 async def test_workbook_lists_every_record_in_search_order(config_file: ConfigFile) -> None:

@@ -46,17 +46,17 @@ def test_unreadable_entry_is_ignored(tmp_path: Path) -> None:
     assert repository.find("10.1000/abc") is None
 
 
-def test_snapshot_round_trip_is_keyed_by_query_and_max_results(tmp_path: Path) -> None:
+def test_snapshot_round_trip_is_keyed_by_query(tmp_path: Path) -> None:
     repository = JsonCandidateRepository(tmp_path)
     snapshot = SearchSnapshot(
-        query='Q', max_results=10, searched_at="2026-12-17", total_results=42, candidate_ids=("10.1000/a",)
+        query='Q', searched_at="2026-12-17", total_results=42, scanned=1, is_exhausted=False,
+        candidate_ids=("10.1000/a",)
     )
 
     repository.save_snapshot(snapshot)
-    assert repository.find_snapshot('Q', 10) == snapshot
-    assert repository.find_snapshot('Q', 20) is None
-    assert repository.find_snapshot("other", 10) is None
+    assert repository.find_snapshot('Q') == snapshot
+    assert repository.find_snapshot("other") is None
 
 
 def test_search_key_ignores_surrounding_whitespace() -> None:
-    assert compute_search_key("  Q ", 10) == compute_search_key('Q', 10)
+    assert compute_search_key("  Q ") == compute_search_key('Q')
