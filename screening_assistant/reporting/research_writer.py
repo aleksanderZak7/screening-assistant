@@ -10,6 +10,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
+from screening_assistant.domain.search_query import extract_search_keywords
 from screening_assistant.domain.source import SourceInfo
 from screening_assistant.reporting.excel_writer import (
     DEFAULT_COLUMN_WIDTH,
@@ -36,7 +37,8 @@ KEYWORD_JOINER: str = "; "
 def build_research_headers(screening: AppConfig, labels: Labels, research_labels: ResearchLabels) -> list[str]:
     headers: list[str] = [
         labels.title, labels.year, labels.source_venue, research_labels.document_type, labels.doi,
-        research_labels.open_access, labels.keywords, labels.abstract, research_labels.status
+        research_labels.open_access, research_labels.search_keywords, labels.keywords, labels.abstract,
+        research_labels.status
     ]
     if screening.source_check.enabled:
         headers.extend([labels.peer_review, labels.citescore, labels.subject_ranks, labels.source_filter])
@@ -60,7 +62,7 @@ def _source_columns(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
     ]
 
 
-def build_research_row(candidate: Candidate, screening: AppConfig, labels: Labels,
+def build_research_row(candidate: Candidate, search_keywords: str, screening: AppConfig, labels: Labels,
                        research_labels: ResearchLabels) -> list[CellValue]:
     record: ScopusRecord = candidate.record
     row: list[CellValue] = [
@@ -70,6 +72,7 @@ def build_research_row(candidate: Candidate, screening: AppConfig, labels: Label
         record.document_type or '',
         record.doi or '',
         _open_access(record, research_labels),
+        search_keywords,
         KEYWORD_JOINER.join(record.keywords),
         truncate(record.abstract or ''),
         research_labels.status_texts[candidate.status]
@@ -105,13 +108,14 @@ def _link_cells(sheet: Worksheet, candidate: Candidate, headers: list[str], labe
             cell.font = LINK_FONT
 
 
-def fill_research_sheet(sheet: Worksheet, candidates: list[Candidate], screening: AppConfig, labels: Labels,
-                        research_labels: ResearchLabels) -> None:
+def fill_research_sheet(sheet: Worksheet, candidates: list[Candidate], query: str, screening: AppConfig,
+                        labels: Labels, research_labels: ResearchLabels) -> None:
+    search_keywords: str = extract_search_keywords(query)
     headers: list[str] = build_research_headers(screening, labels, research_labels)
     sheet.append(headers)
     style_header(sheet)
     for candidate in candidates:
-        sheet.append(build_research_row(candidate, screening, labels, research_labels))
+        sheet.append(build_research_row(candidate, search_keywords, screening, labels, research_labels))
         for cell in sheet[sheet.max_row]:
             cell.alignment = WRAP
             if candidate.status == CandidateStatus.SCREENED_OUT:
@@ -130,7 +134,10 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         ("Generated at", datetime.now().isoformat(timespec="seconds")),
         ("Run started at", summary.started_at.isoformat(timespec="seconds")),
         ("Scopus query", research.query),
-        ("Max results", research.max_results),
+        ("Search keywords", extract_search_keywords(research.query)),
+        ("Max results", research.max_results if summary.limit is None else "- (--limit used)"),
+        ("Limit of kept articles (--limit)", summary.limit if summary.limit is not None else '-'),
+        ("Kept articles", summary.kept),
         ("Searched at", summary.searched_at or '-'),
         ("Results in Scopus", summary.total_results if summary.total_results is not None else '-'),
         ("Search reused from the saved snapshot", "yes" if summary.is_from_snapshot else "no"),
@@ -162,7 +169,7 @@ def write_research_workbook(output_file: Path, candidates: list[Candidate], rese
     workbook = Workbook()
     research_sheet: Worksheet = workbook.active
     research_sheet.title = RESEARCH_SHEET
-    fill_research_sheet(research_sheet, candidates, screening, labels, research_labels)
+    fill_research_sheet(research_sheet, candidates, research.query, screening, labels, research_labels)
     fill_research_run_info(
         workbook.create_sheet(RUN_INFO_SHEET), research, screening, summary, candidates, research_labels
     )

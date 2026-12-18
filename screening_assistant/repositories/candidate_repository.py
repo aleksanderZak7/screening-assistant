@@ -1,7 +1,6 @@
 """Persistence of research mode: one JSON file per candidate and a snapshot of each Scopus search."""
 
 import hashlib
-import json
 import logging
 import re
 from pathlib import Path
@@ -20,14 +19,18 @@ UNSAFE_FILENAME_CHARS: re.Pattern[str] = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class SearchSnapshot(BaseModel):
-    """The records one Scopus query returned, in relevance order, so later runs do not search again."""
+    """The records of one Scopus query read so far, so later runs do not search again.
+
+    `scanned` is how many results were read (repeated records included); `is_exhausted` means there are no more.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     query: str
-    max_results: int
     searched_at: str
     total_results: int
+    scanned: int
+    is_exhausted: bool
     candidate_ids: tuple[str, ...]
 
 
@@ -39,9 +42,8 @@ def _write_atomically(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def compute_search_key(query: str, max_results: int) -> str:
-    encoded: bytes = json.dumps({"query": query.strip(), "max_results": max_results}).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:SNAPSHOT_HASH_LENGTH]
+def compute_search_key(query: str) -> str:
+    return hashlib.sha256(query.strip().encode("utf-8")).hexdigest()[:SNAPSHOT_HASH_LENGTH]
 
 
 class JsonCandidateRepository:
@@ -54,8 +56,8 @@ class JsonCandidateRepository:
         safe_name: str = UNSAFE_FILENAME_CHARS.sub('_', candidate_id)
         return self.research_cache_dir / CANDIDATES_DIR_NAME / f"{safe_name}.json"
 
-    def _snapshot_path(self, query: str, max_results: int) -> Path:
-        return self.research_cache_dir / f"{SNAPSHOT_PREFIX}{compute_search_key(query, max_results)}.json"
+    def _snapshot_path(self, query: str) -> Path:
+        return self.research_cache_dir / f"{SNAPSHOT_PREFIX}{compute_search_key(query)}.json"
 
     def find(self, candidate_id: str) -> Candidate | None:
         path: Path = self._candidate_path(candidate_id)
@@ -72,8 +74,8 @@ class JsonCandidateRepository:
     def save(self, candidate: Candidate) -> None:
         _write_atomically(self._candidate_path(candidate.candidate_id), candidate.model_dump_json(indent=2))
 
-    def find_snapshot(self, query: str, max_results: int) -> SearchSnapshot | None:
-        path: Path = self._snapshot_path(query, max_results)
+    def find_snapshot(self, query: str) -> SearchSnapshot | None:
+        path: Path = self._snapshot_path(query)
         try:
             return SearchSnapshot.model_validate_json(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -83,9 +85,7 @@ class JsonCandidateRepository:
             return None
 
     def save_snapshot(self, snapshot: SearchSnapshot) -> None:
-        _write_atomically(
-            self._snapshot_path(snapshot.query, snapshot.max_results), snapshot.model_dump_json(indent=2)
-        )
+        _write_atomically(self._snapshot_path(snapshot.query), snapshot.model_dump_json(indent=2))
 
 
 def research_cache_dir(screening_cache_dir: Path) -> Path:

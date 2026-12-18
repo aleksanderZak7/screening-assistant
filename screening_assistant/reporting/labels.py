@@ -208,6 +208,7 @@ class ResearchLabels:
 
     document_type: str
     open_access: str
+    search_keywords: str
     status: str
     yes: str
     no: str
@@ -217,6 +218,7 @@ class ResearchLabels:
 POLISH_RESEARCH = ResearchLabels(
     document_type="Typ dokumentu (Scopus)",
     open_access="Otwarty dostęp (Scopus)",
+    search_keywords="Zapytanie (słowa kluczowe)",
     status="Status",
     yes="tak",
     no="nie",
@@ -239,6 +241,7 @@ POLISH_RESEARCH = ResearchLabels(
 ENGLISH_RESEARCH = ResearchLabels(
     document_type="Document type (Scopus)",
     open_access="Open access (Scopus)",
+    search_keywords="Search query (keywords)",
     status="Status",
     yes="yes",
     no="no",

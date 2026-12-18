@@ -42,6 +42,17 @@ FINAL_STATUSES: frozenset[CandidateStatus] = frozenset(
     }
 )
 
+# Articles that passed the steps done so far; only these count towards `run --limit`.
+KEPT_STATUSES: frozenset[CandidateStatus] = frozenset(
+    {
+        CandidateStatus.SOURCE_CHECKED,
+        CandidateStatus.PRESCREENED,
+        CandidateStatus.DOWNLOADED,
+        CandidateStatus.ACCEPTED,
+        CandidateStatus.REJECTED
+    }
+)
+
 
 class ScopusRecord(BaseModel):
     """One Scopus Search result (view COMPLETE)."""
@@ -96,6 +107,11 @@ class ResearchSummary:
     total_results: int | None = None
     is_from_snapshot: bool = False
     processed: int = 0
+    limit: int | None = None
     stopped_reason: str | None = None
     status_counts: Counter[CandidateStatus] = field(default_factory=Counter)
     errors: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def kept(self) -> int:
+        return sum(count for status, count in self.status_counts.items() if status in KEPT_STATUSES)

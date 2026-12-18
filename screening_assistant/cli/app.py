@@ -154,8 +154,12 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
     )
     for status, count in sorted(summary.status_counts.items()):
         console.print(f"\t{ENGLISH_RESEARCH.status_texts[status]}: {count}")
+    if summary.limit is not None:
+        console.print(f"Kept articles: {summary.kept} of the requested {summary.limit}.")
     if summary.stopped_reason:
         console.print(f"[yellow]Stopped: {summary.stopped_reason}. Run again to continue.[/yellow]")
+    elif summary.limit is not None and summary.kept < summary.limit:
+        console.print("[yellow]Scopus has no more results for this query.[/yellow]")
     console.print(f"Workbook: [bold]{output_file}[/bold]")
 
 
@@ -190,7 +194,10 @@ def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
         )
         raise typer.Exit(code=EXIT_USAGE_ERROR)
     screening.articles_dir.mkdir(parents=True, exist_ok=True)
-    console.print(f"Research: [bold]{research.query}[/bold] (max {research.max_results} records)")
+    scope: str = (
+        f"until {options.limit} articles are kept" if options.limit is not None else f"max {research.max_results} records"
+    )
+    console.print(f"Research: [bold]{research.query}[/bold] ({scope})")
     try:
         summary: ResearchSummary = asyncio.run(_research(research, screening, scopus_api_key, options))
     except KeyboardInterrupt:
@@ -209,7 +216,7 @@ def _run_research(config_file: ConfigFile, options: ResearchOptions) -> None:
 def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         force: Annotated[bool, typer.Option("--force", help="Re-assess articles even if a stored result exists.")] = False,
         only: Annotated[list[str] | None, typer.Option("--only", help="Assess only this file (repeatable).")] = None,
-        limit: Annotated[int | None, typer.Option("--limit", help="Assess (research: process) at most N articles.")] = None,
+        limit: Annotated[int | None, typer.Option("--limit", min=1, help="Assess at most N articles. Research mode: search until N articles are kept; rejected ones do not count.")] = None,
         stop_after: Annotated[ResearchStage | None, typer.Option("--stop-after", help="Research mode: last step to run.")] = None,
         refresh_search: Annotated[bool, typer.Option("--refresh-search", help="Research mode: search Scopus again instead of reusing the saved search.")] = False,
         verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:

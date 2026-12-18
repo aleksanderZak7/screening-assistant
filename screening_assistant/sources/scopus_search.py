@@ -1,7 +1,7 @@
 """Elsevier Scopus Search API (view=COMPLETE): records with abstract and author keywords for research mode."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
@@ -143,8 +143,8 @@ class ScopusSearchClient:
             raise SourceLookupError(f"Scopus Search returned HTTP {response.status_code}: {response.text[:200]}")
         return parse_page(response.json())
 
-    async def search(self, query: str, max_results: int) -> AsyncIterator[ScopusRecord]:
-        """Yield up to max_results records in relevance order; total_results is set after the first page.
+    async def search(self, query: str, max_results: int | None) -> AsyncGenerator[ScopusRecord]:
+        """Yield up to max_results records (None: all) in relevance order; total_results is set after the first page.
 
         Raises:
             ConfigError: When the first page has records but none of them has an abstract - view=COMPLETE is
@@ -154,8 +154,9 @@ class ScopusSearchClient:
         cursor: str | None = FIRST_CURSOR
         yielded: int = 0
         is_first_page: bool = True
-        while cursor is not None and yielded < max_results:
-            page: SearchPage = await self.fetch_page(query, cursor, min(PAGE_SIZE, max_results - yielded))
+        while cursor is not None and (max_results is None or yielded < max_results):
+            count: int = PAGE_SIZE if max_results is None else min(PAGE_SIZE, max_results - yielded)
+            page: SearchPage = await self.fetch_page(query, cursor, count)
             if is_first_page:
                 self.total_results = page.total_results
                 if page.records and not any(record.abstract for record in page.records):
@@ -164,7 +165,7 @@ class ScopusSearchClient:
                         "institutional token); research mode cannot prescreen without abstracts"
                     )
                 is_first_page = False
-            for record in page.records[: max_results - yielded]:
+            for record in page.records[:count]:
                 yield record
                 yielded += 1
             cursor = page.next_cursor
