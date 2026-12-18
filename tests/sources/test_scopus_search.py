@@ -10,7 +10,7 @@ from screening_assistant.core.errors import ConfigError, QuotaExceededError
 from screening_assistant.domain.candidate import ScopusRecord
 from screening_assistant.sources.scopus_search import ScopusSearchClient, SearchPage, parse_page, parse_record
 
-QUERY: str = "TITLE-ABS-KEY(explainable AND triage)"
+QUERY: str = "TITLE-ABS-KEY(<keyword 1> AND <keyword 2>)"
 
 
 def make_entry(number: int, *, doi: str | None = "10.1000/ABC.{n}", abstract: str | None = "An abstract.") -> dict[str, Any]:
@@ -24,7 +24,7 @@ def make_entry(number: int, *, doi: str | None = "10.1000/ABC.{n}", abstract: st
         "prism:issn": "12345678",
         "prism:eIssn": "87654321",
         "openaccessFlag": True,
-        "authkeywords": "triage | explainable AI | ",
+        "authkeywords": "<keyword 1> | <keyword 2> | ",
         "link": [
             {"@ref": "self", "@href": "https://api.elsevier.com/x"},
             {"@ref": "scopus", "@href": f"https://www.scopus.com/record/{number}"}
@@ -56,7 +56,7 @@ def test_parse_record_reads_every_field() -> None:
     assert record.doi == "10.1000/abc.1"
     assert record.title == "Article 1"
     assert record.abstract == "An abstract."
-    assert record.keywords == ("triage", "explainable AI")
+    assert record.keywords == ("<keyword 1>", "<keyword 2>")
     assert record.venue == "Journal of Tests"
     assert record.year == 2024
     assert record.document_type == "Article"

@@ -8,15 +8,17 @@ import pytest
 from openpyxl import load_workbook
 
 from screening_assistant.core.config import ConfigFile, load_config
-from screening_assistant.core.errors import QuotaExceededError
+from screening_assistant.core.errors import FatalLlmError, LlmError, QuotaExceededError
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
+from screening_assistant.domain.prescreen import PrescreenDecision, QuoteField, ResearchFlag, ResearchQuote
+from screening_assistant.domain.result import TokenUsage
 from screening_assistant.domain.source import PeerReview, SourceBasis, SourceInfo, SubjectRank
 from screening_assistant.reporting.labels import get_research_labels
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, research_cache_dir
 from screening_assistant.services.research_service import ResearchOptions, ResearchService
 from tests.conftest import ConfigWriter
 
-QUERY: str = "TITLE-ABS-KEY(triage)"
+QUERY: str = "TITLE-ABS-KEY(<keywords>)"
 GOOD_DOI: str = "10.1000/good"
 WEAK_DOI: str = "10.1000/weak"
 
@@ -69,7 +71,42 @@ class FakeChecker:
             basis=SourceBasis.SCOPUS_INDEXED,
             citescore=5.0,
             citescore_year=2025,
-            subject_ranks=(SubjectRank(subject="Medicine", rank=3, percentile=percentile),)
+            subject_ranks=(SubjectRank(subject="<Subject area>", rank=3, percentile=percentile),)
+        )
+
+
+class FakePrescreener:
+    """Includes every record except the skipped ids; can fail for some ids or run out of quota."""
+
+    def __init__(self, *, skipped: tuple[str, ...] = (), failing: tuple[str, ...] = (), quota_after: int | None = None,
+                 fingerprint: str = "v1") -> None:
+        self.skipped: tuple[str, ...] = skipped
+        self.failing: tuple[str, ...] = failing
+        self.quota_after: int | None = quota_after
+        self.fingerprint: str = fingerprint
+        self.decided: list[str] = []
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None,
+                        traceback: TracebackType | None) -> None:
+        return None
+
+    async def decide(self, candidate: Candidate) -> PrescreenDecision:
+        if self.quota_after is not None and len(self.decided) >= self.quota_after:
+            raise QuotaExceededError("Claude Code", detail="limit")
+        if candidate.candidate_id in self.failing:
+            raise LlmError("no decision")
+        self.decided.append(candidate.candidate_id)
+        return PrescreenDecision(
+            include=candidate.candidate_id not in self.skipped,
+            reason="Because.",
+            quotes=(ResearchQuote(text="Invented", field=QuoteField.ABSTRACT, is_verified=False),),
+            flags=(ResearchFlag.UNVERIFIED_QUOTES,),
+            model="test-model",
+            fingerprint=self.fingerprint,
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=2)
         )
 
 
@@ -85,13 +122,15 @@ def config_file(write_config: ConfigWriter, screening_section: dict[str, Any]) -
     return load_config(write_config({"research": research, "screening": screening}))
 
 
-def _service(config_file: ConfigFile, searcher: FakeSearcher, checker: FakeChecker | None) -> ResearchService:
+def _service(config_file: ConfigFile, searcher: FakeSearcher, checker: FakeChecker | None,
+             prescreener: "FakePrescreener | None" = None) -> ResearchService:
     return ResearchService(
         research=config_file.research,
         screening=config_file.screening,
         searcher=searcher,
         repository=_repository(config_file),
-        source_checker=checker
+        source_checker=checker,
+        prescreener=prescreener
     )
 
 
@@ -225,7 +264,7 @@ async def test_workbook_shows_the_search_keywords(config_file: ConfigFile) -> No
 
     rows: list[tuple[Any, ...]] = list(load_workbook(config_file.research.output_file)["research"].iter_rows(values_only=True))
     column: int = rows[0].index(get_research_labels(config_file.screening.output_language).search_keywords)
-    assert [row[column] for row in rows[1:]] == ["triage"] * 3
+    assert [row[column] for row in rows[1:]] == ["<keywords>"] * 3
 
 
 async def test_workbook_lists_every_record_in_search_order(config_file: ConfigFile) -> None:
@@ -245,3 +284,132 @@ async def test_without_source_check_records_with_a_doi_pass_unchecked(config_fil
 
     assert summary.status_counts[CandidateStatus.SOURCE_CHECKED] == 2
     assert summary.status_counts[CandidateStatus.NO_DOI] == 1
+
+
+def _good_records(count: int) -> list[ScopusRecord]:
+    return [make_record(number, f"{GOOD_DOI}.{number}") for number in range(1, count + 1)]
+
+
+async def test_prescreen_decides_only_on_records_that_pass_the_source_check(config_file: ConfigFile) -> None:
+    prescreener = FakePrescreener()
+
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_records()), FakeChecker(), prescreener).run(ResearchOptions())
+
+    assert prescreener.decided == [GOOD_DOI]
+    assert summary.status_counts[CandidateStatus.PRESCREENED] == 1
+    assert (summary.prompt_tokens, summary.completion_tokens) == (10, 2)
+
+
+async def test_stored_decisions_are_reused_until_the_criteria_change(config_file: ConfigFile) -> None:
+    records: list[ScopusRecord] = _good_records(2)
+    skipped: tuple[str, ...] = (f"{GOOD_DOI}.2",)
+    await _service(config_file, FakeSearcher(records), FakeChecker(), FakePrescreener(skipped=skipped)).run(ResearchOptions())
+
+    same = FakePrescreener()
+    repeated: ResearchSummary = await _service(config_file, FakeSearcher(records), FakeChecker(), same).run(ResearchOptions())
+    assert same.decided == []
+    assert repeated.processed == 0
+    assert repeated.status_counts[CandidateStatus.EXCLUDED] == 1
+
+    checker = FakeChecker()
+    changed = FakePrescreener(fingerprint="v2")
+    redone: ResearchSummary = await _service(config_file, FakeSearcher(records), checker, changed).run(ResearchOptions())
+    assert len(changed.decided) == 2
+    assert checker.checked == []
+    assert redone.status_counts[CandidateStatus.PRESCREENED] == 2
+
+
+async def test_stopping_after_the_search_keeps_earlier_decisions(config_file: ConfigFile) -> None:
+    records: list[ScopusRecord] = _good_records(1)
+    await _service(config_file, FakeSearcher(records), FakeChecker(), FakePrescreener()).run(ResearchOptions())
+
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(records), FakeChecker()).run(ResearchOptions())
+
+    assert summary.processed == 0
+    assert summary.status_counts[CandidateStatus.PRESCREENED] == 1
+
+
+async def test_limit_does_not_count_articles_skipped_by_the_agent(config_file: ConfigFile) -> None:
+    prescreener = FakePrescreener(skipped=(f"{GOOD_DOI}.1", f"{GOOD_DOI}.2"))
+
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_good_records(6)), FakeChecker(), prescreener).run(ResearchOptions(limit=2))
+
+    assert summary.kept == 2
+    assert len(prescreener.decided) == 4
+
+
+async def test_limit_decides_on_articles_that_only_passed_the_source_check(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_good_records(3)), FakeChecker()).run(ResearchOptions(limit=2))
+    prescreener = FakePrescreener()
+
+    summary: ResearchSummary = await _service(config_file, FakeSearcher(_good_records(3)), FakeChecker(), prescreener).run(ResearchOptions(limit=2))
+
+    assert len(prescreener.decided) == 2
+    assert summary.kept == 2
+
+
+async def test_one_failed_decision_does_not_stop_the_run_and_is_retried(config_file: ConfigFile) -> None:
+    failing: str = f"{GOOD_DOI}.1"
+    summary: ResearchSummary = await _service(
+        config_file, FakeSearcher(_good_records(2)), FakeChecker(), FakePrescreener(failing=(failing,))
+    ).run(ResearchOptions())
+
+    assert list(summary.errors) == [failing]
+    assert summary.status_counts[CandidateStatus.SOURCE_CHECKED] == 1
+    assert summary.status_counts[CandidateStatus.PRESCREENED] == 1
+
+    retry = FakePrescreener()
+    await _service(config_file, FakeSearcher(_good_records(2)), FakeChecker(), retry).run(ResearchOptions())
+    assert retry.decided == [failing]
+
+
+async def test_repeated_failures_stop_the_run_and_the_workbook_is_written(config_file: ConfigFile) -> None:
+    failing: tuple[str, ...] = tuple(f"{GOOD_DOI}.{number}" for number in range(1, 6))
+    service: ResearchService = _service(config_file, FakeSearcher(_good_records(5)), FakeChecker(), FakePrescreener(failing=failing))
+
+    with pytest.raises(FatalLlmError, match="in a row"):
+        await service.run(ResearchOptions())
+
+    assert config_file.research.output_file.exists()
+
+
+async def test_model_quota_stops_the_run_and_keeps_the_source_check(config_file: ConfigFile) -> None:
+    summary: ResearchSummary = await _service(
+        config_file, FakeSearcher(_good_records(3)), FakeChecker(), FakePrescreener(quota_after=1)
+    ).run(ResearchOptions())
+
+    assert summary.stopped_reason is not None and "Claude Code" in summary.stopped_reason
+    checker = FakeChecker()
+    prescreener = FakePrescreener()
+    await _service(config_file, FakeSearcher(_good_records(3)), checker, prescreener).run(ResearchOptions())
+    assert checker.checked == [f"{GOOD_DOI}.3"]
+    assert prescreener.decided == [f"{GOOD_DOI}.2", f"{GOOD_DOI}.3"]
+
+
+async def test_changed_source_filter_is_applied_to_saved_records(config_file: ConfigFile) -> None:
+    await _service(config_file, FakeSearcher(_records()), FakeChecker()).run(ResearchOptions())
+    rules = config_file.screening.source_check.model_copy(update={"min_citescore_percentile": None})
+    relaxed: ConfigFile = config_file.model_copy(
+        update={"screening": config_file.screening.model_copy(update={"source_check": rules})}
+    )
+    checker = FakeChecker()
+
+    summary: ResearchSummary = await _service(relaxed, FakeSearcher(_records()), checker).run(ResearchOptions())
+
+    assert checker.checked == []
+    assert summary.status_counts[CandidateStatus.SOURCE_CHECKED] == 2
+
+
+async def test_workbook_shows_the_decision_with_flagged_quotes(config_file: ConfigFile) -> None:
+    prescreener = FakePrescreener(skipped=(GOOD_DOI,))
+    await _service(config_file, FakeSearcher(_records()), FakeChecker(), prescreener).run(ResearchOptions())
+
+    labels = get_research_labels(config_file.screening.output_language)
+    rows: list[tuple[Any, ...]] = list(load_workbook(config_file.research.output_file)["research"].iter_rows(values_only=True))
+    
+    first: dict[str, Any] = dict(zip(rows[0], rows[1], strict=True))
+    assert first[labels.decision] == "False"
+    assert first[labels.reason] == "Because."
+    assert "Invented" in first[labels.quotes] and labels.field_names[QuoteField.ABSTRACT] in first[labels.quotes]
+    assert first[labels.flags] == labels.flag_texts[ResearchFlag.UNVERIFIED_QUOTES]
+    assert rows[2][rows[0].index(labels.decision)] is None
