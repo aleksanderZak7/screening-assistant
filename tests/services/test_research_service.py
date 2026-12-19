@@ -294,7 +294,7 @@ async def test_workbook_lists_every_record_in_search_order(config_file: ConfigFi
     await _service(config_file, FakeSearcher(_records()), FakeChecker()).run(ResearchOptions())
 
     workbook = load_workbook(config_file.research.output_file)
-    assert workbook.sheetnames == ["research", "_run_info"]
+    assert workbook.sheetnames == ["research", "accepted", "rejected", "_run_info"]
     rows: list[tuple[Any, ...]] = list(workbook["research"].iter_rows(values_only=True))
     
     assert [row[0] for row in rows[1:]] == ["Article 1", "Article 2", "Article 3"]
