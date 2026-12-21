@@ -305,7 +305,7 @@ async def test_claude_code_limit_is_recognised_in_the_full_assessment(config_pat
     monkeypatch.setattr(claude_code_assessor, "find_claude_executable", lambda name: name)
     pdf_path: Path = tmp_path / "article.pdf"
     with pymupdf.open() as pdf:
-        pdf.new_page().insert_text((50, 80), "Text")
+        pdf.new_page().insert_textbox((50, 80, 545, 300), "Some text of the article. " * 8)
         pdf.save(pdf_path)
 
     async with ClaudeCodeAssessor(config_file.screening, config_path, _results(config_file)) as assessor:
