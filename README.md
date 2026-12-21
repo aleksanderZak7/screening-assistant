@@ -16,22 +16,37 @@ This is the assessment itself, the same for both sources of articles.
 ```
                       ┌─► Crossref / Scopus (optional source check) ─┐
 PDF folder ─► CLI ─► ScreeningService                                ├─► cache (JSON per article) ─► Excel
-                      └─► LLM engine reads the trimmed PDF ──────────┘
+                      └─► LLM engine reads the article ──────────────┘
                            ▲ submit_assessment, verify_quote
                            └── checks: structure, quotes, abstract, keywords
 ```
 
 1. **References are removed** from each PDF (`strip_references`). Pages containing only the reference list are dropped; where references share a page with text or an appendix, only their lines are blanked out. The original file is never changed.
-2. **The model receives the whole trimmed PDF** (text, tables, figures, layout) together with the mapping to the original page numbers. The program does not feed the model its own text extraction.
+2. **The model receives the whole article**, by default as Markdown text made from the PDF, or as the trimmed PDF itself. See [Text or PDF](#text-or-pdf).
 3. The model returns its assessment by calling the `submit_assessment` tool. It can check a quote with `verify_quote` beforehand.
-4. **Every quote is verified by code** against the PDF text layer. Matching tolerates line breaks, hyphenation and typographic quotes; the threshold is `agent.quote_match_threshold`. A quote that is not found is sent back to the model for correction. If it still does not match after `agent.max_quote_fix_rounds` rounds, it is written to Excel marked `!UNVERIFIED` and the row is highlighted. The abstract and the article's keywords are verified the same way.
+4. **Every quote is verified by code** against the text layer of the original PDF, whichever format the model received. Matching tolerates line breaks, hyphenation and typographic quotes; the threshold is `agent.quote_match_threshold`. A quote that is not found is sent back to the model for correction. If it still does not match after `agent.max_quote_fix_rounds` rounds, it is written to Excel marked `!UNVERIFIED` and the row is highlighted. The abstract and the article's keywords are verified the same way.
 5. **Every column needs a supporting quote**, or the exact marker "Not stated in the article" when the article does not contain the information. There is deliberately no opt-out: requiring evidence is the main guard against hallucinated content.
-6. **Scanned PDFs without a text layer** are still assessed (the model sees the page images), but their quotes cannot be verified; such articles are flagged.
-7. Each result is stored in `output/cache/*.json`. Re-running skips articles that are already assessed, unless the file, the engine, the model, the language, the project or the columns changed.
+6. **Scanned PDFs without a text layer** can only be assessed with `input.format: "pdf"` (the model sees the page images). Their quotes cannot be verified, so such articles are flagged. In text mode they end with an error that says so.
+7. Each result is stored in `output/cache/*.json`. Re-running skips articles that are already assessed, unless the file, the engine, the model, the article format, the language, the project or the columns changed.
 
-The program's own text extraction is used only internally: to find the reference list, verify quotes, detect scans and read the DOI. To see exactly what the model receives, use `trim-pdfs`.
+To see exactly what the model receives, use `trim-pdfs`.
 
-**The model must accept PDF input**: Claude (API or Claude Code), or for the `openai` engine e.g. GPT-4.1 / GPT-5 through the OpenAI API. Models without PDF support (many local models served through Ollama / LM Studio) will not work.
+### Text or PDF
+
+`screening.input.format` decides how the model gets the article:
+
+| | `text` (default) | `pdf` |
+|---|---|---|
+| What is sent | Markdown made from the PDF's text layer, with original page numbers | the trimmed PDF; providers add an image of every page |
+| Tokens | the article itself takes about half; a whole assessment took about 30% less in a test on three articles with Claude Code | full |
+| Figures and charts | only captions and text inside figures | visible |
+| Formulas and complex tables | may be garbled | visible |
+| Scans | not possible | possible, quotes cannot be verified |
+| Model | any model with tool calling and a large enough context | must accept PDF files |
+
+The text comes from the characters stored in the PDF, not from OCR. Three safeguards protect the content: table cells keep their places (an empty cell stays empty), text that the layout analysis leaves out is added at the end of its page, and a page whose sentences it mixed up is sent as the plain text layer. The model is told that figures are missing and that it must not guess values it cannot read.
+
+Choose `pdf` when the information you need is mainly in charts, formulas or complex tables. Changing the format assesses the articles again.
 
 ## The workbook
 
@@ -103,8 +118,9 @@ Used only when `enabled` is `true`; the whole process is described in [Research 
 | `output_language` | language of descriptions and workbook labels: `en` or `pl`. Other codes are passed to the model, but the workbook labels fall back to English |
 | `strip_references` | remove the reference list from the PDF sent to the model |
 | `input.recursive` | also look for PDFs in subfolders; the article id is then the relative path, e.g. `cohort/study.pdf` |
+| `input.format` | how the model receives an article: `text` (default) or `pdf` (see [Text or PDF](#text-or-pdf)) |
 | `llm.provider` | engine: `openai` (default), `anthropic` or `claude_code` (see "Engines") |
-| `llm.base_url`, `llm.model` | for `openai`: an OpenAI-compatible API whose model accepts PDF files |
+| `llm.base_url`, `llm.model` | for `openai`: an OpenAI-compatible API; with `input.format: "pdf"` its model must accept PDF files |
 | `llm.effort` | Claude only: `low`, `medium`, `high`, `xhigh`, `max` |
 | `llm.claude_code` | `claude_code` only: `executable` (path to `claude`) and `timeout_seconds` per article |
 | `llm.price_per_million_*` | optional prices used by `estimate` |
@@ -154,8 +170,8 @@ Every command reads `config.json` from the current folder; pass another path as 
 | Command | What it does |
 |---|---|
 | `validate-config` | checks the config and shows the research settings, the columns and the source-check settings |
-| `estimate` | estimates tokens (text and an image of every page sent) and the cost; for a folder of PDFs, not for research mode |
-| `trim-pdfs [--output-dir DIR]` | saves the PDFs exactly as sent to the model (default `output/trimmed_pdfs`); for a folder of PDFs, not for research mode |
+| `estimate` | estimates tokens (with `input.format: "pdf"` also an image of every page) and the cost; for a folder of PDFs, not for research mode |
+| `trim-pdfs [--output-dir DIR]` | saves the articles as sent to the model (default `output/trimmed_pdfs`): trimmed PDFs, in text mode also `.md` files; for a folder of PDFs, not for research mode |
 | `run [--only file.pdf] [--limit N] [--force] [-v]` | assesses the articles and writes the workbook |
 | `run [--limit N] [--stop-after STEP] [--refresh-search] [--force] [-v]` | the same command with `research.enabled`: searches, prescreens, downloads and assesses |
 | `rebuild-excel` | rebuilds the workbook from the cache without calling the model |
@@ -231,14 +247,14 @@ Figures as of December 2026; check the services for the current ones.
 
 - **Scopus**: 20,000 search requests a week, 25 records per request. The CiteScore lookups have their own weekly quota.
 - **OpenAlex**: looking up a DOI is free, a PDF costs $0.01 and a free key gets $1 a day, so about 100 PDFs a day. A new account may also have a short-term limit, which the program waits out. The budget left is shown after each run.
-- **Claude**: in test runs prescreening took about 6,000 input tokens per record and the full assessment 70,000-185,000 per article, about a minute each. With `claude_code` this counts towards your subscription limits.
+- **Claude**: in test runs prescreening took about 6,000 input tokens per record and the full assessment 90,000-130,000 per article as text, or 70,000-195,000 as PDF, about a minute each. With `claude_code` this counts towards your subscription limits.
 
 A short rate limit is waited out. When a daily, weekly or subscription limit is used up, the run stops as described in [Usage](#usage): nothing finished is lost, and a PDF waiting for its assessment stays in `temp`.
 
 ### Good to know
 
 - Results of every step are stored in `cache/research` next to `screening.output_file`, so nothing is searched, decided, downloaded or assessed twice.
-- Changing `prescreen` decides on the stored records again. Changing `project`, `columns` or the model assesses the articles again, which downloads their PDFs again.
+- Changing `prescreen` decides on the stored records again. Changing `project`, `columns`, `input.format` or the model assesses the articles again, which downloads their PDFs again.
 - Changed `source_check` rules are applied to the stored records by the next `run`, without new lookups.
 - OpenAlex sometimes has a preprint instead of the published version. Such an article is flagged; the source filter still uses the record from Scopus.
 - "No open-access PDF" and "download failed" are final; the program does not ask again. You can get such an article yourself and assess it with research mode off.
@@ -248,7 +264,7 @@ A short rate limit is waited out. When a daily, weekly or subscription limit is 
 
 ### Claude through the API (`provider: anthropic`)
 
-The built-in agent through the official `anthropic` SDK. The trimmed PDF is sent as a document; the system prompt and the article are cached; the model uses adaptive thinking; if the API refuses for safety reasons, it falls back to another model.
+The built-in agent through the official `anthropic` SDK. The article is sent as text or as a PDF document; the system prompt and the article are cached; the model uses adaptive thinking; if the API refuses for safety reasons, it falls back to another model.
 
 ```json
 "llm": {
@@ -263,7 +279,7 @@ Billing is per token, separate from a Claude subscription. Put the prices in `pr
 
 ### Claude Code (`provider: claude_code`), within a Claude subscription
 
-`run` starts a separate `claude -p` session for each article (a fresh context). The trimmed PDF is written to the work folder `output/claude_code_work`, and Claude Code runs there with a single built-in tool, `Read`, which cannot reach files outside that folder. Through the program's MCP server it gets the instructions, may check quotes and submits the assessment with `submit_assessment`. The server validates the submission, verifies the quotes, sends problems back and stores the result.
+`run` starts a separate `claude -p` session for each article (a fresh context). In text mode the article is part of the prompt and Claude Code runs without any built-in tools. In PDF mode the trimmed PDF is written to the work folder `output/claude_code_work`, and Claude Code runs there with a single built-in tool, `Read`, which cannot reach files outside that folder. Through the program's MCP server it gets the instructions, may check quotes and submits the assessment with `submit_assessment`. The server validates the submission, verifies the quotes, sends problems back and stores the result.
 
 ```json
 "llm": {
@@ -276,12 +292,12 @@ Billing is per token, separate from a Claude subscription. Put the prices in `pr
 
 - Claude Code must be installed and logged in (`claude` on PATH, or its full path in `executable`).
 - `ANTHROPIC_API_KEY` is not passed to Claude Code, so it uses the subscription rather than API credits.
-- The PDF copy is deleted after each article and the work folder at the end of `run`.
+- The PDF copy (PDF mode) is deleted after each article and the work folder at the end of `run`.
 - Subscription limits apply. When one is used up, `run` stops and can be resumed later: finished results are in the cache.
 
 ### OpenAI-compatible APIs (`provider: openai`)
 
-The built-in agent with any chat-completions endpoint (`llm.base_url`) whose model accepts PDF files.
+The built-in agent with any chat-completions endpoint (`llm.base_url`) and tool calling. In PDF mode the model must also accept PDF files.
 
 ## Source verification (Crossref and Scopus)
 
@@ -321,7 +337,7 @@ screening_assistant/
 ├── services/       # use cases: screening and research mode, engines, PDF download, estimate, trim-pdfs, workbook
 ├── agent/          # agent loop, prompts, MCP tool access, prescreening, submission review and verification
 ├── mcp_server/     # MCP servers: articles and full assessment, prescreening for Claude Code
-├── documents/      # PDF reading, reference detection, PDF trimming, quote verification
+├── documents/      # PDF reading, reference detection, PDF trimming, text extraction, quote verification
 ├── llm/            # LLM clients (OpenAI-compatible, Anthropic), message types, used-up limits
 ├── sources/        # Crossref, Scopus (metrics and search), OpenAlex, peer-review verdict and filter
 ├── repositories/   # stored results, Scopus records and searches (JSON)
