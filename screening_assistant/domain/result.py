@@ -20,6 +20,7 @@ class FlagCode(StrEnum):
     SOURCE_RETRACTED = "source_retracted"
     SOURCE_NOT_PEER_REVIEWED = "source_not_peer_reviewed"
     SOURCE_UNKNOWN = "source_unknown"
+    OTHER_VERSION = "other_version"
 
 
 class Flag(BaseModel):
@@ -73,6 +74,7 @@ class RunSummary:
     screened_out: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    stopped_reason: str | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
     def record(self, result: ArticleResult) -> None:

@@ -30,6 +30,7 @@ from screening_assistant.llm.client import ChatClient, OpenAICompatibleClient
 from screening_assistant.reporting.labels import ENGLISH_RESEARCH
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, research_cache_dir
 from screening_assistant.repositories.result_repository import JsonResultRepository, ResultRepository
+from screening_assistant.services.candidate_screener import CandidateScreener
 from screening_assistant.services.claude_code_assessor import ClaudeCodeAssessor
 from screening_assistant.services.claude_code_prescreener import ClaudeCodePrescreener
 from screening_assistant.services.estimate_service import Estimate, estimate_run
@@ -50,7 +51,7 @@ from screening_assistant.services.screening_service import (
     build_server_parameters,
 )
 from screening_assistant.services.trim_service import TrimOutcome, default_trim_dir, export_trimmed_pdfs
-from screening_assistant.services.workbook_service import save_workbook
+from screening_assistant.services.workbook_service import rebuild_research_workbook, save_workbook
 from screening_assistant.sources.checker import SourceChecker
 from screening_assistant.sources.openalex import OpenAlexClient
 from screening_assistant.sources.scopus_search import ScopusSearchClient
@@ -64,6 +65,8 @@ CANDIDATE_STYLES: dict[CandidateStatus, str] = {
     CandidateStatus.SOURCE_CHECKED: "green",
     CandidateStatus.PRESCREENED: "green",
     CandidateStatus.DOWNLOADED: "green",
+    CandidateStatus.ACCEPTED: "bold green",
+    CandidateStatus.REJECTED: "yellow",
     CandidateStatus.EXCLUDED: "yellow",
     CandidateStatus.NO_PDF: "yellow",
     CandidateStatus.DOWNLOAD_FAILED: "red",
@@ -123,6 +126,8 @@ def _print_summary(summary: RunSummary, output_file: Path) -> None:
     )
     for article_id, message in summary.errors.items():
         console.print(f"[red]\t{article_id}: {message}[/red]")
+    if summary.stopped_reason:
+        console.print(f"[yellow]Stopped: {summary.stopped_reason}. Run again to continue.[/yellow]")
     console.print(f"Workbook: [bold]{output_file}[/bold]")
 
 
@@ -170,7 +175,12 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
     for status, count in sorted(summary.status_counts.items()):
         console.print(f"\t{ENGLISH_RESEARCH.status_texts[status]}: {count}")
     if summary.prompt_tokens or summary.completion_tokens:
-        console.print(f"Tokens: {summary.prompt_tokens:,} in / {summary.completion_tokens:,} out.")
+        console.print(f"Prescreening tokens: {summary.prompt_tokens:,} in / {summary.completion_tokens:,} out.")
+    if summary.assessed:
+        console.print(
+            f"Full assessments in this run: {summary.assessed}. Tokens: {summary.assessment_prompt_tokens:,} in / "
+            f"{summary.assessment_completion_tokens:,} out."
+        )
     for candidate_id, message in summary.errors.items():
         console.print(f"[red]\t{candidate_id}: {message}[/red]")
     if summary.openalex_remaining_usd is not None:
@@ -210,8 +220,7 @@ def _build_prescreener(config_file: ConfigFile, config_path: Path, repository: J
 
 
 async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_key: str, repository: JsonCandidateRepository,
-                    prescreener: Prescreener | None, openalex_api_key: str | None,
-                    options: ResearchOptions) -> ResearchSummary:
+                    prescreener: Prescreener | None, openalex_api_key: str | None, screener: CandidateScreener, options: ResearchOptions) -> ResearchSummary:
     """Run the pipeline; without an OpenAlex key it ends before the download."""
     async with httpx2.AsyncClient(timeout=screening.source_check.timeout_seconds) as http:
         checker: SourceChecker | None = (
@@ -232,13 +241,15 @@ async def _research(research: ResearchConfig, screening: AppConfig, scopus_api_k
             source_checker=checker,
             prescreener=prescreener,
             downloader=downloader,
+            screener=screener,
             on_progress=_print_candidate
         )
         return await service.run(options)
 
 
-def _run_research(config_file: ConfigFile, config_path: Path, stop_after: ResearchStage | None, options: ResearchOptions) -> None:
-    """Research mode: Scopus search, source check, prescreening and PDF download (screening is added later)."""
+def _run_research(config_file: ConfigFile, config_path: Path, stop_after: ResearchStage | None,
+                  options: ResearchOptions, *, should_force: bool) -> None:
+    """Research mode: Scopus search, source check, prescreening, PDF download and full assessment."""
     research: ResearchConfig = config_file.research
     screening: AppConfig = config_file.screening
     scopus_api_key: str | None = screening.source_check.resolve_scopus_api_key()
@@ -258,22 +269,29 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
                 "OPENALEX_API_KEY; or stop before this step with --stop-after prescreen.[/red]"
             )
             raise typer.Exit(code=EXIT_USAGE_ERROR)
+    results = JsonResultRepository(screening.resolved_cache_dir)
     prescreener: Prescreener | None = None
-    if stop_after != ResearchStage.SEARCH:
-        try:
+    assessor: ArticleAssessor | None = None
+    try:
+        if stop_after != ResearchStage.SEARCH:
             prescreener = _build_prescreener(config_file, config_path, repository)
-        except ScreeningError as e:
-            console.print(f"[red]{e}[/red]")
-            raise typer.Exit(code=EXIT_USAGE_ERROR) from e
+        if stop_after is None:
+            assessor = _build_assessor(screening, config_path, results)
+    except ScreeningError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from e
+    screener = CandidateScreener(screening, results, assessor, should_force=should_force)
     screening.articles_dir.mkdir(parents=True, exist_ok=True)
     console.print(f"Research: [bold]{research.query}[/bold] (until {options.limit} articles are kept)")
     if prescreener is not None:
         console.print(f"Prescreening: [bold]{PRESCREEN_MODEL}[/bold] ({screening.llm.provider.value})")
     if openalex_api_key is not None:
         console.print(f"PDFs: [bold]{screening.articles_dir}[/bold]")
+    if assessor is not None:
+        console.print(f"Full assessment: [bold]{screening.llm.model}[/bold] ({screening.llm.provider.value})")
     try:
         summary: ResearchSummary = asyncio.run(
-            _research(research, screening, scopus_api_key, repository, prescreener, openalex_api_key, options)
+            _research(research, screening, scopus_api_key, repository, prescreener, openalex_api_key, screener, options)
         )
     except KeyboardInterrupt:
         console.print("[yellow]Interrupted - finished steps are stored; run again to continue.[/yellow]")
@@ -282,7 +300,6 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     _print_research_summary(summary, research.output_file)
-    console.print("[dim]Screening of the downloaded articles comes in the next stage.[/dim]")
     if summary.stopped_reason or summary.errors:
         raise typer.Exit(code=1)
 
@@ -303,7 +320,9 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         options = ResearchOptions(
             should_refresh_search=refresh_search, limit=limit if limit is not None else DEFAULT_KEPT_LIMIT
         )
-        _run_research(config_file, config_path, stop_after, options)
+        if only:
+            console.print("[yellow]--only is ignored in research mode: articles come from Scopus, not from a folder.[/yellow]")
+        _run_research(config_file, config_path, stop_after, options, should_force=force)
         return
     repository = JsonResultRepository(config.resolved_cache_dir)
     
@@ -334,7 +353,7 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
 
     _print_summary(summary, config.output_file)
-    if summary.errors:
+    if summary.errors or summary.stopped_reason:
         raise typer.Exit(code=1)
 
 
@@ -342,9 +361,18 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
 def rebuild_excel(config_path: ConfigArgument = DEFAULT_CONFIG_PATH) -> None:
     """Rebuild the workbook from stored results without calling the LLM."""
     configure_logging(console)
-    config: AppConfig = _load_screening_or_exit(config_path)
+    config_file: ConfigFile = _load_or_exit(config_path)
+    config: AppConfig = config_file.screening
     repository = JsonResultRepository(config.resolved_cache_dir)
-    written: Path = save_workbook(config, repository, RunSummary(started_at=datetime.now()))
+    written: Path | None
+    if config_file.research.enabled:
+        candidates = JsonCandidateRepository(research_cache_dir(config.resolved_cache_dir))
+        written = rebuild_research_workbook(config_file.research, config, candidates, repository)
+        if written is None:
+            console.print("[yellow]Nothing stored for this Scopus query yet - use the run command first.[/yellow]")
+            raise typer.Exit(code=EXIT_USAGE_ERROR)
+    else:
+        written = save_workbook(config, repository, RunSummary(started_at=datetime.now()))
     console.print(f"Workbook written: [bold]{written}[/bold]")
 
 

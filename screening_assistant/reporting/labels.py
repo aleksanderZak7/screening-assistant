@@ -104,7 +104,8 @@ POLISH = Labels(
         FlagCode.LOW_CONFIDENCE: "Niska pewność decyzji",
         FlagCode.SOURCE_RETRACTED: "Artykuł wycofany (retraction)",
         FlagCode.SOURCE_NOT_PEER_REVIEWED: "Źródło nierecenzowane (preprint)",
-        FlagCode.SOURCE_UNKNOWN: "Nie udało się potwierdzić recenzji źródła"
+        FlagCode.SOURCE_UNKNOWN: "Nie udało się potwierdzić recenzji źródła",
+        FlagCode.OTHER_VERSION: "Oceniony PDF to prawdopodobnie inna wersja niż w Scopus (np. preprint)"
     },
     source_type="Typ publikacji",
     source_venue="Czasopismo / konferencja",
@@ -164,7 +165,8 @@ ENGLISH = Labels(
         FlagCode.LOW_CONFIDENCE: "Low decision confidence",
         FlagCode.SOURCE_RETRACTED: "Article retracted",
         FlagCode.SOURCE_NOT_PEER_REVIEWED: "Source not peer reviewed (preprint)",
-        FlagCode.SOURCE_UNKNOWN: "Peer review of the source could not be confirmed"
+        FlagCode.SOURCE_UNKNOWN: "Peer review of the source could not be confirmed",
+        FlagCode.OTHER_VERSION: "The assessed PDF is probably another version than in Scopus (e.g. a preprint)"
     },
     source_type="Publication type",
     source_venue="Journal / conference",

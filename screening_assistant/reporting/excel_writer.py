@@ -30,6 +30,8 @@ NARROW_COLUMN_WIDTH: int = 11
 RUN_INFO_KEY_WIDTH: int = 32
 RUN_INFO_VALUE_WIDTH: int = 100
 
+DOI_RESOLVER: str = "https://doi.org/"
+
 CellValue = str | int
 
 
@@ -179,7 +181,14 @@ def _append_result(sheet: Worksheet, result: ArticleResult, config: AppConfig, l
             cell.fill = FLAG_FILL
 
     file_cell = row_cells[-1]
-    file_cell.hyperlink = Path(result.file_path).resolve().as_uri() # type: ignore
+    path: Path = Path(result.file_path)
+    doi: str | None = result.source.doi if result.source is not None else None
+    if doi and not path.exists():
+        # Research mode deletes the PDF after the assessment
+        file_cell.value = f"{DOI_RESOLVER}{doi}"
+        file_cell.hyperlink = file_cell.value # type: ignore
+    else:
+        file_cell.hyperlink = path.resolve().as_uri() # type: ignore
     file_cell.font = LINK_FONT
     # Elsevier requires a displayed CiteScore to link to the title's Scopus page.
     if labels.citescore in headers and result.source is not None and result.source.scopus_url:
@@ -212,6 +221,16 @@ def describe_source_check(config: AppConfig) -> str:
     )
 
 
+def project_rows(config: AppConfig) -> list[tuple[str, CellValue]]:
+    """What the model was asked: the project, its criteria and the columns."""
+    return [
+        ("Topic", config.project.topic),
+        ("Inclusion criteria", '\n'.join(config.project.inclusion_criteria)),
+        ("Exclusion criteria", '\n'.join(config.project.exclusion_criteria)),
+        *((f"Column: {column.name}", column.instruction) for column in config.columns)
+    ]
+
+
 def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, results: list[ArticleResult]) -> None:
     rows: list[tuple[str, CellValue]] = [
         ("Generated at", datetime.now().isoformat(timespec="seconds")),
@@ -228,10 +247,8 @@ def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, re
         ("Errors in this run", len(run.errors)),
         ("Prompt tokens (this run)", run.prompt_tokens),
         ("Completion tokens (this run)", run.completion_tokens),
-        ("Topic", config.project.topic),
-        ("Inclusion criteria", '\n'.join(config.project.inclusion_criteria)),
-        ("Exclusion criteria", '\n'.join(config.project.exclusion_criteria)),
-        *((f"Column: {column.name}", column.instruction) for column in config.columns),
+        ("Stopped", run.stopped_reason or '-'),
+        *project_rows(config),
         *((f"ERROR: {article_id}", message) for article_id, message in run.errors.items())
     ]
     for key, value in rows:

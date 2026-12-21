@@ -1,4 +1,4 @@
-"""Writes the research workbook: the 'research' sheet (one row per Scopus record) and '_run_info'."""
+"""Writes the research workbook: 'research' (one row per Scopus record), 'accepted', 'rejected' and '_run_info'."""
 
 from datetime import datetime
 from pathlib import Path
@@ -12,13 +12,17 @@ from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
 from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
+from screening_assistant.domain.result import ArticleResult
 from screening_assistant.domain.search_query import extract_search_keywords
 from screening_assistant.domain.source import SourceInfo
 from screening_assistant.reporting.excel_writer import (
+    ACCEPTED_SHEET,
     DEFAULT_COLUMN_WIDTH,
+    DOI_RESOLVER,
     FLAG_FILL,
     LINK_FONT,
     NARROW_COLUMN_WIDTH,
+    REJECTED_SHEET,
     RUN_INFO_KEY_WIDTH,
     RUN_INFO_SHEET,
     RUN_INFO_VALUE_WIDTH,
@@ -26,13 +30,15 @@ from screening_assistant.reporting.excel_writer import (
     WRAP,
     CellValue,
     describe_source_check,
+    fill_results_sheet,
+    is_accepted,
+    project_rows,
     style_header,
     truncate,
 )
 from screening_assistant.reporting.labels import Labels, ResearchLabels, get_labels, get_research_labels
 
 RESEARCH_SHEET: str = "research"
-DOI_RESOLVER: str = "https://doi.org/"
 KEYWORD_JOINER: str = "; "
 DROPPED_STATUSES: frozenset[CandidateStatus] = frozenset({CandidateStatus.SCREENED_OUT, CandidateStatus.EXCLUDED})
 
@@ -175,7 +181,7 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         ("Run started at", summary.started_at.isoformat(timespec="seconds")),
         ("Scopus query", research.query),
         ("Search keywords", extract_search_keywords(research.query)),
-        ("Limit of kept articles (--limit)", summary.limit),
+        ("Limit of kept articles (--limit)", summary.limit or '-'),
         ("Kept articles", summary.kept),
         ("Searched at", summary.searched_at or '-'),
         ("Results in Scopus", summary.total_results if summary.total_results is not None else '-'),
@@ -194,7 +200,14 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
             "OpenAlex budget left (USD)",
             summary.openalex_remaining_usd if summary.openalex_remaining_usd is not None else '-' # type: ignore
         ),
+        ("Assessment engine", f"{screening.llm.provider.value}, {screening.llm.model}"),
+        ("Assessed in this run", summary.assessed),
+        (
+            "Assessment tokens in this run (in / out)",
+            f"{summary.assessment_prompt_tokens:,} / {summary.assessment_completion_tokens:,}"
+        ),
         ("Stopped", summary.stopped_reason or '-'),
+        *project_rows(screening),
         *((f"ERROR: {candidate_id}", message) for candidate_id, message in summary.errors.items())
     ]
     for key, value in rows:
@@ -207,8 +220,9 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
     sheet.column_dimensions['B'].width = RUN_INFO_VALUE_WIDTH
 
 
-def write_research_workbook(output_file: Path, candidates: list[Candidate], research: ResearchConfig, screening: AppConfig, summary: ResearchSummary) -> None:
-    """Write the research and _run_info sheets; rows keep the Scopus relevance order."""
+def write_research_workbook(output_file: Path, candidates: list[Candidate], results: list[ArticleResult],
+                            research: ResearchConfig, screening: AppConfig, summary: ResearchSummary) -> None:
+    """Write the research, accepted, rejected and _run_info sheets; rows keep the Scopus relevance order."""
     labels: Labels = get_labels(screening.output_language)
     research_labels: ResearchLabels = get_research_labels(screening.output_language)
     workbook = Workbook()
@@ -219,6 +233,12 @@ def write_research_workbook(output_file: Path, candidates: list[Candidate], rese
     
     research_sheet.title = RESEARCH_SHEET
     fill_research_sheet(research_sheet, candidates, research.query, screening, labels, research_labels)
+    fill_results_sheet(
+        workbook.create_sheet(ACCEPTED_SHEET), [r for r in results if is_accepted(r, screening)], screening, labels
+    )
+    fill_results_sheet(
+        workbook.create_sheet(REJECTED_SHEET), [r for r in results if not is_accepted(r, screening)], screening, labels
+    )
     fill_research_run_info(
         workbook.create_sheet(RUN_INFO_SHEET), research, screening, summary, candidates, research_labels
     )

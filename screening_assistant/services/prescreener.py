@@ -1,10 +1,7 @@
 """Prescreening through the Anthropic API: a short tool-calling loop per Scopus record."""
 
-from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Protocol, Self
-
-import anthropic
 
 from screening_assistant.agent.prescreen import (
     DECISION_TOOL_NAME,
@@ -31,17 +28,10 @@ from screening_assistant.llm.messages import (
     tool_message,
     user_message,
 )
+from screening_assistant.llm.quota import quota_error
 
-ANTHROPIC_SERVICE: str = "Anthropic API"
 MAX_STEPS: int = 5
 DECISION_REMINDER: str = f"Do not answer in plain text. Call the `{DECISION_TOOL_NAME}` tool with the decision."
-NO_CREDIT_TEXT: str = "credit balance is too low"
-SPEND_LIMIT_ERRORS: tuple[type[anthropic.AnthropicError], ...] = (
-    anthropic.PaymentRequiredError,
-    anthropic.ContractSpendLimitReachedError,
-    anthropic.EnforcedSpendLimitReachedError,
-    anthropic.LinkedOrganizationSpendLimitReachedError
-)
 
 
 class Prescreener(Protocol):
@@ -68,20 +58,6 @@ class Prescreener(Protocol):
 def prescreen_llm_config(llm: LlmConfig) -> LlmConfig:
     """The screening LLM settings (key, endpoint, timeout) with the research model."""
     return llm.model_copy(update={"model": PRESCREEN_MODEL, "effort": PRESCREEN_EFFORT})
-
-
-def quota_error(error: LlmError) -> QuotaExceededError | None:
-    """The used-up limit behind a failed Anthropic call (the SDK has already retried short rate limits)."""
-    cause: BaseException | None = error.__cause__
-    if isinstance(cause, SPEND_LIMIT_ERRORS) or NO_CREDIT_TEXT in str(cause).lower():
-        return QuotaExceededError(ANTHROPIC_SERVICE, detail="no credit left or spend limit reached")
-    if not isinstance(cause, anthropic.RateLimitError):
-        return None
-    try:
-        seconds: float = float(cause.response.headers.get("retry-after", ''))
-    except ValueError:
-        return QuotaExceededError(ANTHROPIC_SERVICE, detail="rate limit")
-    return QuotaExceededError(ANTHROPIC_SERVICE, datetime.now(UTC) + timedelta(seconds=seconds), "rate limit")
 
 
 class ApiPrescreener:

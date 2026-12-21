@@ -17,11 +17,18 @@ from mcp.server.mcpserver import MCPServer
 from screening_assistant.agent.article_agent import ArticleAgent
 from screening_assistant.agent.toolbox import McpArticleTools
 from screening_assistant.core.config import AppConfig
-from screening_assistant.core.errors import ArticleProcessingError, DocumentError, FatalLlmError, LlmError
+from screening_assistant.core.errors import (
+    ArticleProcessingError,
+    DocumentError,
+    FatalLlmError,
+    LlmError,
+    QuotaExceededError,
+)
 from screening_assistant.documents.document import Document, compute_file_sha256, discover_articles, load_document
 from screening_assistant.domain.result import ArticleResult, RunSummary
 from screening_assistant.domain.source import SourceInfo, SourceRejection
 from screening_assistant.llm.client import ChatClient
+from screening_assistant.llm.quota import quota_error
 from screening_assistant.repositories.result_repository import (
     ResultRepository,
     compute_config_fingerprint,
@@ -51,7 +58,7 @@ class ArticleAssessor(Protocol):
         ...
 
     async def assess(self, article_id: str, file_path: Path) -> ArticleResult:
-        """Raises ArticleProcessingError / LlmError for this article, FatalLlmError for the whole run."""
+        """Raises ArticleProcessingError / LlmError for this article, FatalLlmError / QuotaExceededError for the run."""
         ...
 
 
@@ -77,7 +84,13 @@ class AgentAssessor:
     async def assess(self, article_id: str, file_path: Path) -> ArticleResult:
         if self._agent is None:
             raise RuntimeError("AgentAssessor must be used as an async context manager")
-        return await self._agent.assess(article_id, file_path)
+        try:
+            return await self._agent.assess(article_id, file_path)
+        except LlmError as e:
+            quota: QuotaExceededError | None = quota_error(e)
+            if quota is not None:
+                raise quota from e
+            raise
 
 
 class ArticleStatus(StrEnum):
@@ -155,7 +168,8 @@ class ScreeningService:
         """Assess every selected article sequentially, then (re)write the workbook from all stored results.
 
         With source checking enabled, each article's source is looked up first; an article whose DOI is confirmed
-        and whose source fails the filter is rejected without calling the model.
+        and whose source fails the filter is rejected without calling the model. A used-up limit ends the run
+        early (summary.stopped_reason); the next run continues with the remaining articles.
 
         Raises:
             FatalLlmError: A problem that would fail every article (bad key, unknown model, missing CLI);
@@ -171,6 +185,9 @@ class ScreeningService:
                 pending: dict[str, Path] = await self._skip_cached(selected, options, summary)
                 if pending:
                     await self._assess_all(pending, summary)
+        except QuotaExceededError as e:
+            summary.stopped_reason = str(e)
+            logger.warning(f"Screening stopped: {e}")
         finally:
             save_workbook(self.config, self.repository, summary)
         return summary

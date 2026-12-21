@@ -22,6 +22,7 @@ from screening_assistant.repositories.result_repository import ResultRepository,
 from screening_assistant.services.claude_cli import (
     CliOutcome,
     find_claude_executable,
+    raise_for_stopped_cli,
     run_claude,
     usage_from_report,
 )
@@ -113,6 +114,7 @@ class ClaudeCodeAssessor:
         """Run one Claude Code session for the article and return the result it submitted.
 
         Raises:
+            QuotaExceededError: If the subscription limit is used up.
             FatalLlmError: If the CLI itself fails (not logged in, unknown option or model).
             ArticleProcessingError: If the PDF cannot be prepared or the session ended without an accepted assessment.
         """
@@ -133,6 +135,7 @@ class ClaudeCodeAssessor:
             
         stored: ArticleResult | None = self.repository.find(article_id)
         if stored is None or stored == previous or stored.config_fingerprint != self.fingerprint:
+            raise_for_stopped_cli(outcome)
             raise ArticleProcessingError(f"Claude Code ended without an accepted assessment: {outcome.detail}")
         return stored.model_copy(
             update={"usage": usage_from_report(outcome.report), "references_stripped": pdf.references_removed}

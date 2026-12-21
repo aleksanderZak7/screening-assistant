@@ -118,6 +118,9 @@ class ResearchSummary:
     completion_tokens: int = 0
     downloaded: int = 0
     openalex_remaining_usd: float | None = None
+    assessed: int = 0
+    assessment_prompt_tokens: int = 0
+    assessment_completion_tokens: int = 0
     stopped_reason: str | None = None
     status_counts: Counter[CandidateStatus] = field(default_factory=Counter)
     errors: dict[str, str] = field(default_factory=dict)

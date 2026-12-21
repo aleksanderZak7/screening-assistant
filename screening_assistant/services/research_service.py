@@ -12,6 +12,7 @@ from typing import Protocol, Self
 from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.core.errors import (
     ArticleProcessingError,
+    DocumentError,
     DownloadError,
     FatalLlmError,
     LlmError,
@@ -23,19 +24,22 @@ from screening_assistant.domain.candidate import (
     ResearchSummary,
     ScopusRecord,
 )
+from screening_assistant.domain.assessment import Decision
 from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
+from screening_assistant.domain.result import ArticleResult
 from screening_assistant.domain.source import SourceBasis, SourceInfo, SourceRejection
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, SearchSnapshot
+from screening_assistant.services.candidate_screener import CandidateScreener
 from screening_assistant.services.pdf_downloader import PdfDownloader
 from screening_assistant.services.prescreener import Prescreener
-from screening_assistant.services.workbook_service import save_research_workbook
+from screening_assistant.services.workbook_service import collect_candidate_results, save_research_workbook
 from screening_assistant.sources.checker import screen_source
 
 logger: logging.Logger = logging.getLogger(__name__)
 
 
-# Statuses whose steps are looked at again in every run; the remaining ones are final or belong to later steps.
+# Statuses whose steps are looked at again in every run (finished steps are reused); the remaining ones are final.
 REVIEWED_STATUSES: frozenset[CandidateStatus] = frozenset(
     {
         CandidateStatus.FOUND,
@@ -45,7 +49,9 @@ REVIEWED_STATUSES: frozenset[CandidateStatus] = frozenset(
         CandidateStatus.EXCLUDED,
         CandidateStatus.DOWNLOADED,
         CandidateStatus.NO_PDF,
-        CandidateStatus.DOWNLOAD_FAILED
+        CandidateStatus.DOWNLOAD_FAILED,
+        CandidateStatus.ACCEPTED,
+        CandidateStatus.REJECTED
     }
 )
 MAX_CONSECUTIVE_FAILURES: int = 3
@@ -120,18 +126,24 @@ def _with_download(candidate: Candidate, download: PdfDownload) -> Candidate:
     return candidate.model_copy(update={"status": status, "download": download, "updated_at": _now()})
 
 
+def _with_result(candidate: Candidate, result: ArticleResult) -> Candidate:
+    is_accepted: bool = result.assessment is not None and result.assessment.decision == Decision.ACCEPTED
+    status: CandidateStatus = CandidateStatus.ACCEPTED if is_accepted else CandidateStatus.REJECTED
+    return candidate.model_copy(update={"status": status, "updated_at": _now()})
+
+
 def _with_decision(candidate: Candidate, decision: PrescreenDecision) -> Candidate:
     status: CandidateStatus = CandidateStatus.PRESCREENED if decision.include else CandidateStatus.EXCLUDED
     return candidate.model_copy(update={"status": status, "prescreen": decision, "updated_at": _now()})
 
 
 class ResearchService:
-    """Runs the steps it is given the tools for: source check, prescreening and download."""
+    """Runs the steps it is given the tools for: source check, prescreening, download and assessment."""
 
     def __init__(self, research: ResearchConfig, screening: AppConfig, searcher: RecordSearcher,
                  repository: JsonCandidateRepository, source_checker: SourceVerifier | None = None,
                  prescreener: Prescreener | None = None, downloader: PdfDownloader | None = None,
-                 on_progress: ProgressCallback | None = None) -> None:
+                 screener: CandidateScreener | None = None, on_progress: ProgressCallback | None = None) -> None:
         self.research: ResearchConfig = research
         self.screening: AppConfig = screening
         self.searcher: RecordSearcher = searcher
@@ -139,6 +151,7 @@ class ResearchService:
         self.source_checker: SourceVerifier | None = source_checker
         self.prescreener: Prescreener | None = prescreener
         self.downloader: PdfDownloader | None = downloader
+        self.screener: CandidateScreener | None = screener
         self.on_progress: ProgressCallback | None = on_progress
 
     async def run(self, options: ResearchOptions) -> ResearchSummary:
@@ -156,6 +169,8 @@ class ResearchService:
                     await stack.enter_async_context(self.source_checker)
                 if self.prescreener is not None:
                     await stack.enter_async_context(self.prescreener)
+                if self.screener is not None and self.screener.assessor is not None:
+                    await stack.enter_async_context(self.screener.assessor)
                 await self._process_saved(scan, summary)
                 if self._needs_search(scan, summary):
                     await self._process_search(scan, summary)
@@ -170,7 +185,10 @@ class ResearchService:
             summary.openalex_remaining_usd = self.downloader.remaining_usd if self.downloader is not None else None
             summary.is_from_snapshot = not scan.is_searched and scan.searched_at is not None
             candidates: list[Candidate] = self._load_candidates(scan.visited_ids)
-            save_research_workbook(self.research, self.screening, candidates, summary)
+            results: list[ArticleResult] = (
+                collect_candidate_results(candidates, self.screener.results) if self.screener is not None else []
+            )
+            save_research_workbook(self.research, self.screening, candidates, results, summary)
         return summary
 
     def _start_scan(self, options: ResearchOptions) -> SearchScan:
@@ -261,7 +279,7 @@ class ResearchService:
                     self.on_progress(updated)
         except FatalLlmError:
             raise
-        except (LlmError, ArticleProcessingError, DownloadError) as e:
+        except (LlmError, ArticleProcessingError, DocumentError, DownloadError) as e:
             summary.errors[candidate_id] = str(e)
             logger.error(f"{candidate_id}: {e}")
             scan.consecutive_failures += 1
@@ -289,11 +307,32 @@ class ResearchService:
             if decision is not None:
                 result = _with_decision(result, decision)
         if result.status == CandidateStatus.PRESCREENED:
-            result = await self._download(result, summary)
+            result = await self._download_and_assess(result, summary)
         if result.model_copy(update={"updated_at": candidate.updated_at}) == candidate:
             return candidate
         self.repository.save(result)
         return result
+
+    async def _download_and_assess(self, candidate: Candidate, summary: ResearchSummary) -> Candidate:
+        """The steps that need the PDF; an article with a current stored result needs neither."""
+        stored: ArticleResult | None = self.screener.find_current(candidate) if self.screener is not None else None
+        if self.screener is not None and stored is not None:
+            # Usually gone already; left behind when a run was interrupted right after the assessment.
+            self.screener.discard_pdf(candidate)
+            return _with_result(candidate, stored)
+
+        result: Candidate = await self._download(candidate, summary)
+        if result.status != CandidateStatus.DOWNLOADED or self.screener is None or self.screener.assessor is None:
+            return result
+        # Saved first, so the PDF is used by the next run when the assessment fails or stops.
+        self.repository.save(result)
+        if self.on_progress is not None:
+            self.on_progress(result)
+        assessed: ArticleResult = await self.screener.assess(result)
+        summary.assessed += 1
+        summary.assessment_prompt_tokens += assessed.usage.prompt_tokens
+        summary.assessment_completion_tokens += assessed.usage.completion_tokens
+        return _with_result(result, assessed)
 
     async def _download(self, candidate: Candidate, summary: ResearchSummary) -> Candidate:
         """Get the PDF, unless an earlier run did; a saved PDF that is gone from the temp folder is fetched again."""
