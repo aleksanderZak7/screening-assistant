@@ -2,9 +2,16 @@
 
 An LLM agent for the **full-text screening of scientific articles** in a literature review. It goes through a folder of PDFs, has a model read each article in full, decides whether the article fits your project and extracts the information you define in `config.json`. Every important statement must be backed by a verbatim quote and the program checks each quote against the article text. The result is one Excel workbook with an `accepted` and a `rejected` sheet.
 
+The articles come from one of two places:
+
+- **a folder of PDFs** you already have (the default), or
+- **research mode**: the program searches Scopus with your query, lets a cheaper model pick the promising records from their title, keywords and abstract, downloads the open-access PDFs from OpenAlex and then assesses them in the same way. See [Research mode](#research-mode).
+
 Independently of the model, the program can also check where an article was published: the publication type, whether the source is peer reviewed, whether the article was retracted and the journal's CiteScore rank and percentile in Scopus. It can filter articles on these.
 
 ## How it works
+
+This is the assessment itself, the same for both sources of articles.
 
 ```
                       ┌─► Crossref / Scopus (optional source check) ─┐
@@ -28,7 +35,7 @@ The program's own text extraction is used only internally: to find the reference
 
 ## The workbook
 
-Sheets:
+Sheets (research mode adds a `research` sheet in front, see [Research mode](#research-mode)):
 
 - `accepted`: articles the model accepted that also pass the source filter.
 - `rejected`: articles the model rejected, plus articles rejected by the source filter (with the reason in "Decision rationale").
@@ -50,7 +57,7 @@ Columns, in this order:
 | Flags | program | yes |
 | File | program | yes |
 
-The CiteScore cell links to the journal's page in Scopus. Flags point a human reviewer to what needs checking: no text layer (scan), unverified quotes, unverified abstract or keywords, a missing quote, low decision confidence, a retracted article, a source that is not peer reviewed, or peer review that could not be confirmed.
+The CiteScore cell links to the journal's page in Scopus. Flags point a human reviewer to what needs checking: no text layer (scan), unverified quotes, unverified abstract or keywords, a missing quote, low decision confidence, a retracted article, a source that is not peer reviewed, peer review that could not be confirmed, or (research mode) a PDF that is probably another version than the one in Scopus.
 
 Descriptions, the summary and the rationale are written in `output_language`; quotes, the abstract and the keywords stay in the article's language.
 
@@ -65,10 +72,34 @@ python -m venv .venv
 
 Copy `config.example.json` to `config.json` and fill it in. `config.json` is in `.gitignore`.
 
+The file has two sections: `research` on top (finding articles in Scopus; optional and off by default) and `screening` below (assessing the PDFs). A `config.json` from older versions, with the screening settings at the top level, is rejected with a hint to move them into a `screening` section.
+
+```json
+{
+  "research": { "enabled": false, "query": "...", "...": "..." },
+  "screening": { "articles_dir": "./articles", "llm": { "...": "..." }, "project": { "...": "..." }, "columns": [] }
+}
+```
+
+#### `research`
+
+Used only when `enabled` is `true`; the whole process is described in [Research mode](#research-mode).
+
+| Field | Meaning |
+|---|---|
+| `enabled` | `true` switches to research mode: `screening.articles_dir` is ignored and the PDFs are kept, one at a time, in a `temp` folder next to `config.json` |
+| `query` | Scopus advanced-search query, e.g. `TITLE-ABS-KEY(...) AND PUBYEAR > 2018` (required when enabled) |
+| `prescreen` | `context`, `accept` and `skip`: what the research agent accepts or skips from the title, keywords and abstract (at least one must be filled in) |
+| `output_file` | workbook of research mode (default `output/research.xlsx`) |
+| `openalex_api_key` | OpenAlex key for PDF downloads (or `OPENALEX_API_KEY`) |
+| `max_pdf_mb` | largest PDF that is downloaded (default 50) |
+
+#### `screening`
+
 | Field | Meaning |
 |---|---|
 | `articles_dir` | folder with the PDF articles (relative paths are resolved from the config's location) |
-| `output_file` | path of the `.xlsx` workbook |
+| `output_file` | path of the `.xlsx` workbook; the cache is kept in a `cache` folder next to it, also in research mode |
 | `output_language` | language of descriptions and workbook labels: `en` or `pl`. Other codes are passed to the model, but the workbook labels fall back to English |
 | `strip_references` | remove the reference list from the PDF sent to the model |
 | `input.recursive` | also look for PDFs in subfolders; the article id is then the relative path, e.g. `cohort/study.pdf` |
@@ -101,31 +132,117 @@ Keys can be put in `config.json` (which is not committed) or in environment vari
 
 | Key | Used for |
 |---|---|
-| `LLM_API_KEY` or `llm.api_key` | the `openai` engine |
-| `ANTHROPIC_API_KEY` or `llm.api_key` (or `ant auth login`) | the `anthropic` engine |
-| `SCOPUS_API_KEY` or `source_check.scopus_api_key` | Scopus metrics (the value in `config.json` takes precedence) |
+| `LLM_API_KEY` or `screening.llm.api_key` | the `openai` engine |
+| `ANTHROPIC_API_KEY` or `screening.llm.api_key` (or `ant auth login`) | the `anthropic` engine |
+| `SCOPUS_API_KEY` or `screening.source_check.scopus_api_key` | Scopus metrics and the Scopus search of research mode (the value in `config.json` takes precedence) |
+| `OPENALEX_API_KEY` or `research.openalex_api_key` | research mode: PDF downloads from OpenAlex |
 
 The `claude_code` engine and Crossref need no key.
 
 ## Usage
 
 ```powershell
-.venv\Scripts\screening-assistant validate-config config.json
-.venv\Scripts\screening-assistant estimate config.json
-.venv\Scripts\screening-assistant trim-pdfs config.json
-.venv\Scripts\screening-assistant run config.json
-.venv\Scripts\screening-assistant rebuild-excel config.json
+.venv\Scripts\screening-assistant validate-config
+.venv\Scripts\screening-assistant estimate
+.venv\Scripts\screening-assistant trim-pdfs
+.venv\Scripts\screening-assistant run
+.venv\Scripts\screening-assistant rebuild-excel
 ```
+
+Every command reads `config.json` from the current folder; pass another path as the first argument, e.g. `run my_config.json`.
 
 | Command | What it does |
 |---|---|
-| `validate-config` | checks the config and shows the columns and the source-check settings |
-| `estimate` | estimates tokens (text and an image of every page sent) and the cost |
-| `trim-pdfs [--output-dir DIR]` | saves the PDFs exactly as sent to the model (default `output/trimmed_pdfs`) |
+| `validate-config` | checks the config and shows the research settings, the columns and the source-check settings |
+| `estimate` | estimates tokens (text and an image of every page sent) and the cost; for a folder of PDFs, not for research mode |
+| `trim-pdfs [--output-dir DIR]` | saves the PDFs exactly as sent to the model (default `output/trimmed_pdfs`); for a folder of PDFs, not for research mode |
 | `run [--only file.pdf] [--limit N] [--force] [-v]` | assesses the articles and writes the workbook |
+| `run [--limit N] [--stop-after STEP] [--refresh-search] [--force] [-v]` | the same command with `research.enabled`: searches, prescreens, downloads and assesses |
 | `rebuild-excel` | rebuilds the workbook from the cache without calling the model |
 
-A good first step is `run config.json --limit 2` and a look at the workbook before running the whole folder. If the workbook is open in Excel, the program writes a timestamped copy instead.
+A good first step is `run --limit 2` and a look at the workbook before running the whole folder. If the workbook is open in Excel, the program writes a timestamped copy instead.
+
+When the model's limit or credit runs out, `run` stops, writes the workbook with what is finished and says when to come back, if the service tells it. Run the same command again to continue. The exit code is 0 after a clean run and 1 when an article failed or a limit stopped the run.
+
+## Research mode
+
+```
+Scopus Search ─► source check and filter ─► prescreening ─► open-access PDF ─► full assessment ─► Excel
+ (your query)      (Crossref, CiteScore)      (Sonnet)         (OpenAlex)        (your engine)
+```
+
+Each record goes through all the steps before the next one starts:
+
+1. **Search.** The query is sent to the Scopus Search API, which returns the title, abstract, author keywords and DOI, most relevant first. Records without a DOI are dropped.
+2. **Source check.** The rules of `screening.source_check` are applied right away, so no tokens are spent on articles they would reject. The result is stored and reused in the full assessment. With `source_check.enabled: false` this step is skipped.
+3. **Prescreening.** Claude Sonnet reads only the title, keywords and abstract and answers `True` (get the PDF) or `False` (skip), with a reason and quotes checked against the record. It decides by `research.prescreen`; the prompts contain no topic of their own.
+4. **Download.** OpenAlex is asked for the DOI. Its PDF is saved to `temp` after checking that it really is a readable PDF within `max_pdf_mb`. Many articles have no open-access PDF there; they stay in the `research` sheet with their DOI.
+5. **Full assessment.** Same as for your own PDFs, with the engine from `screening.llm`. The PDF is deleted once its result is stored.
+
+### What you need
+
+- A **Scopus API key** ([dev.elsevier.com](https://dev.elsevier.com/)) used from your institution's network. Without that access Scopus returns no abstracts, and the program stops and says so.
+- An **OpenAlex API key**, free with an account at [openalex.org](https://openalex.org/).
+- The `anthropic` or `claude_code` engine. Prescreening always uses `claude-sonnet-5-5`; the `openai` engine works only with `--stop-after search`.
+
+### First run
+
+1. In `config.json` set `research.enabled` to `true`, write the `query` (try it in the Scopus advanced search first) and describe in `prescreen` what to look for and what to skip.
+2. Fill in `screening` as usual: `project` and `columns` are used in the full assessment.
+3. Try a few articles and check whether you agree with the decisions:
+
+```powershell
+.venv\Scripts\screening-assistant validate-config
+.venv\Scripts\screening-assistant run --limit 5
+```
+
+4. Raise the limit. Articles from earlier runs count towards it and are not assessed again.
+
+### Options of `run`
+
+| Option | Meaning |
+|---|---|
+| `--limit N` | keep searching until N articles have been downloaded (default 100). Records dropped before that do not count; downloaded articles count whether the full assessment accepts or rejects them |
+| `--stop-after search` | only the search and the source check; `--limit` then counts records that pass the filter |
+| `--stop-after prescreen` | also the prescreening; useful for tuning `prescreen` before anything is downloaded |
+| `--stop-after download` | also the download; the PDFs stay in `temp` |
+| `--refresh-search` | search again instead of using the saved list of records, e.g. to find new publications |
+| `--force` | assess the articles again; their PDFs are downloaded again |
+
+`--only` is ignored in research mode.
+
+### The workbook of research mode
+
+`research.output_file` has four sheets: `research`, `accepted`, `rejected` and `_run_info`. The `research` sheet has a row for every record looked at, in Scopus order: the bibliographic data, the keywords of your query, the status, the prescreening decision with its reason and quotes, the PDF and its license, and the source data. The other sheets are the same as in [The workbook](#the-workbook). As the PDF is deleted, the File cell links to the article's DOI.
+
+| Status | Meaning |
+|---|---|
+| no DOI | the Scopus record has no DOI |
+| rejected by the source filter | dropped by `source_check` |
+| skipped by the research agent | prescreening said `False` |
+| no open-access PDF | OpenAlex has no PDF of the article |
+| download failed | the file was not a PDF, was too large or could not be opened |
+| PDF downloaded | waiting for the full assessment, which failed, was stopped or was not requested |
+| accepted / rejected | the decision of the full assessment |
+
+### Limits and costs
+
+Figures as of December 2026; check the services for the current ones.
+
+- **Scopus**: 20,000 search requests a week, 25 records per request. The CiteScore lookups have their own weekly quota.
+- **OpenAlex**: looking up a DOI is free, a PDF costs $0.01 and a free key gets $1 a day, so about 100 PDFs a day. A new account may also have a short-term limit, which the program waits out. The budget left is shown after each run.
+- **Claude**: in test runs prescreening took about 6,000 input tokens per record and the full assessment 70,000-185,000 per article, about a minute each. With `claude_code` this counts towards your subscription limits.
+
+A short rate limit is waited out. When a daily, weekly or subscription limit is used up, the run stops as described in [Usage](#usage): nothing finished is lost, and a PDF waiting for its assessment stays in `temp`.
+
+### Good to know
+
+- Results of every step are stored in `cache/research` next to `screening.output_file`, so nothing is searched, decided, downloaded or assessed twice.
+- Changing `prescreen` decides on the stored records again. Changing `project`, `columns` or the model assesses the articles again, which downloads their PDFs again.
+- Changed `source_check` rules are applied to the stored records by the next `run`, without new lookups.
+- OpenAlex sometimes has a preprint instead of the published version. Such an article is flagged; the source filter still uses the record from Scopus.
+- "No open-access PDF" and "download failed" are final; the program does not ask again. You can get such an article yourself and assess it with research mode off.
+- Records are processed one at a time.
 
 ## Engines
 
@@ -160,7 +277,7 @@ Billing is per token, separate from a Claude subscription. Put the prices in `pr
 - Claude Code must be installed and logged in (`claude` on PATH, or its full path in `executable`).
 - `ANTHROPIC_API_KEY` is not passed to Claude Code, so it uses the subscription rather than API credits.
 - The PDF copy is deleted after each article and the work folder at the end of `run`.
-- Subscription limits apply. `run` can be interrupted and resumed: finished results are in the cache.
+- Subscription limits apply. When one is used up, `run` stops and can be resumed later: finished results are in the cache.
 
 ### OpenAI-compatible APIs (`provider: openai`)
 
@@ -201,23 +318,33 @@ A Scopus key is issued at dev.elsevier.com; access to the metrics usually requir
 ```
 screening_assistant/
 ├── cli/            # typer commands; dependencies are created here (LLM, repository, MCP server)
-├── services/       # use cases: screening (agent or Claude Code), estimate, trim-pdfs, workbook
-├── agent/          # agent loop, prompts, MCP tool access, submission review and verification
-├── mcp_server/     # MCP server with the articles; screening mode for Claude Code
+├── services/       # use cases: screening and research mode, engines, PDF download, estimate, trim-pdfs, workbook
+├── agent/          # agent loop, prompts, MCP tool access, prescreening, submission review and verification
+├── mcp_server/     # MCP servers: articles and full assessment, prescreening for Claude Code
 ├── documents/      # PDF reading, reference detection, PDF trimming, quote verification
-├── llm/            # LLM clients (OpenAI-compatible, Anthropic) and message types
-├── sources/        # source verification: Crossref, Scopus, peer-review verdict and filter
-├── repositories/   # per-article results (JSON)
-├── reporting/      # Excel writer and labels per language
-├── domain/         # models: assessment, result, flags, source information
-└── core/           # config, secrets (.env), errors, logging
+├── llm/            # LLM clients (OpenAI-compatible, Anthropic), message types, used-up limits
+├── sources/        # Crossref, Scopus (metrics and search), OpenAlex, peer-review verdict and filter
+├── repositories/   # stored results, Scopus records and searches (JSON)
+├── reporting/      # Excel writers and labels per language
+├── domain/         # models: assessment, result, flags, source information, research candidates
+└── core/           # config (research and screening sections), secrets (.env), errors, logging
+tests/              # pytest tests, mirroring the package layout
 ```
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python -m pytest
+```
+
+The tests need no network access and no API keys.
 
 ## License
 
 The code is released under the MIT License; see [LICENSE](LICENSE).
 
-The license covers this tool only. The articles you screen, and the metadata
-returned by Crossref and Scopus, stay under their own copyright and terms of use.
+The license covers this tool only. The articles you screen or download, and the metadata
+returned by Crossref, Scopus and OpenAlex, stay under their own copyright and terms of use.
 The Scopus API in particular is subject to the terms you accepted when you
 created your key on the [Elsevier Developer Portal](https://dev.elsevier.com/).
