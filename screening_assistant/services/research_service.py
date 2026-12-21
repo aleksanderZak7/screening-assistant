@@ -18,13 +18,13 @@ from screening_assistant.core.errors import (
     LlmError,
     QuotaExceededError,
 )
+from screening_assistant.domain.assessment import Decision
 from screening_assistant.domain.candidate import (
     Candidate,
     CandidateStatus,
     ResearchSummary,
     ScopusRecord,
 )
-from screening_assistant.domain.assessment import Decision
 from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.result import ArticleResult
@@ -39,7 +39,7 @@ from screening_assistant.sources.checker import screen_source
 logger: logging.Logger = logging.getLogger(__name__)
 
 
-# Statuses whose steps are looked at again in every run (finished steps are reused); the remaining ones are final.
+# Statuses whose steps are looked at again in every run (finished steps are reused); a record without a DOI is final.
 REVIEWED_STATUSES: frozenset[CandidateStatus] = frozenset(
     {
         CandidateStatus.FOUND,

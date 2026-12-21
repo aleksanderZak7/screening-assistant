@@ -71,8 +71,7 @@ CANDIDATE_STYLES: dict[CandidateStatus, str] = {
     CandidateStatus.NO_PDF: "yellow",
     CandidateStatus.DOWNLOAD_FAILED: "red",
     CandidateStatus.SCREENED_OUT: "yellow",
-    CandidateStatus.NO_DOI: "yellow",
-    CandidateStatus.FAILED: "red"
+    CandidateStatus.NO_DOI: "yellow"
 }
 STATUS_STYLES: dict[ArticleStatus, str] = {
     ArticleStatus.ACCEPTED: "[green]accepted[/green]",
@@ -108,7 +107,13 @@ def _load_or_exit(config_path: Path) -> ConfigFile:
 
 
 def _load_screening_or_exit(config_path: Path) -> AppConfig:
-    return _load_or_exit(config_path).screening
+    """The screening section for commands that read the PDF folder; in research mode that is only the temp folder."""
+    config_file: ConfigFile = _load_or_exit(config_path)
+    if config_file.research.enabled:
+        console.print(
+            "[yellow]Research mode is on, so this command only sees the PDFs waiting in the temp folder.[/yellow]"
+        )
+    return config_file.screening
 
 
 def _print_progress(article_id: str, status: ArticleStatus) -> None:
@@ -308,7 +313,7 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
 def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         force: Annotated[bool, typer.Option("--force", help="Re-assess articles even if a stored result exists.")] = False,
         only: Annotated[list[str] | None, typer.Option("--only", help="Assess only this file (repeatable).")] = None,
-        limit: Annotated[int | None, typer.Option("--limit", min=1, help=f"Assess at most N articles (default: all). Research mode: search until N articles are kept, rejected ones do not count (default: {DEFAULT_KEPT_LIMIT}).")] = None,
+        limit: Annotated[int | None, typer.Option("--limit", min=1, help=f"Assess at most N articles (default: all). Research mode: search until N articles are downloaded, records dropped earlier do not count (default: {DEFAULT_KEPT_LIMIT}).")] = None,
         stop_after: Annotated[ResearchStage | None, typer.Option("--stop-after", help="Research mode: last step to run.")] = None,
         refresh_search: Annotated[bool, typer.Option("--refresh-search", help="Research mode: search Scopus again instead of reusing the saved search.")] = False,
         verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:

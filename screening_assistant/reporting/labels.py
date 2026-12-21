@@ -263,8 +263,7 @@ POLISH_RESEARCH = ResearchLabels(
         CandidateStatus.NO_PDF: "brak PDF w otwartym dostępie",
         CandidateStatus.DOWNLOAD_FAILED: "błąd pobierania",
         CandidateStatus.ACCEPTED: "zaakceptowany",
-        CandidateStatus.REJECTED: "odrzucony",
-        CandidateStatus.FAILED: "błąd"
+        CandidateStatus.REJECTED: "odrzucony"
     },
     pdf="PDF (OpenAlex)",
     pdf_license="Dostęp i licencja PDF",
@@ -310,8 +309,7 @@ ENGLISH_RESEARCH = ResearchLabels(
         CandidateStatus.NO_PDF: "no open-access PDF",
         CandidateStatus.DOWNLOAD_FAILED: "download failed",
         CandidateStatus.ACCEPTED: "accepted",
-        CandidateStatus.REJECTED: "rejected",
-        CandidateStatus.FAILED: "error"
+        CandidateStatus.REJECTED: "rejected"
     },
     pdf="PDF (OpenAlex)",
     pdf_license="PDF access and license",

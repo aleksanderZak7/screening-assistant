@@ -65,11 +65,10 @@ def _decision_columns(decision: PrescreenDecision | None, labels: Labels,
                       research_labels: ResearchLabels) -> list[CellValue]:
     if decision is None:
         return ['', '', '', '']
-    quotes: list[str] = [
-        f"{'' if quote.is_verified else f'{labels.unverified}: '}„{quote.text.strip()}” "
-        f"({research_labels.field_names[quote.field]})"
-        for quote in decision.quotes
-    ]
+    quotes: list[str] = []
+    for quote in decision.quotes:
+        prefix: str = '' if quote.is_verified else f"{labels.unverified}: "
+        quotes.append(f"{prefix}„{quote.text.strip()}” ({research_labels.field_names[quote.field]})")
     return [
         str(decision.include),
         decision.reason,

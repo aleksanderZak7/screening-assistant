@@ -15,7 +15,7 @@ EID_PREFIX: str = "eid:"
 
 
 class CandidateStatus(StrEnum):
-    """Intermediate statuses resume at the next step; final ones are never processed again."""
+    """How far a record got: the first four are intermediate, the rest say how it ended."""
 
     FOUND = "found"
     SOURCE_CHECKED = "source_checked"
@@ -28,21 +28,7 @@ class CandidateStatus(StrEnum):
     DOWNLOAD_FAILED = "download_failed"
     ACCEPTED = "accepted"
     REJECTED = "rejected"
-    FAILED = "failed"
 
-
-FINAL_STATUSES: frozenset[CandidateStatus] = frozenset(
-    {
-        CandidateStatus.NO_DOI,
-        CandidateStatus.SCREENED_OUT,
-        CandidateStatus.EXCLUDED,
-        CandidateStatus.NO_PDF,
-        CandidateStatus.DOWNLOAD_FAILED,
-        CandidateStatus.ACCEPTED,
-        CandidateStatus.REJECTED,
-        CandidateStatus.FAILED
-    }
-)
 
 # Articles that passed the steps done so far; only these count towards `run --limit`.
 KEPT_STATUSES: frozenset[CandidateStatus] = frozenset(
@@ -96,10 +82,6 @@ class Candidate(BaseModel):
     @property
     def candidate_id(self) -> str:
         return self.record.candidate_id
-
-    @property
-    def is_final(self) -> bool:
-        return self.status in FINAL_STATUSES
 
 
 @dataclass
