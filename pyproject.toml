@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "screening-assistant"
-version = "0.2.0"
+version = "1.1.0"
 description = "LLM agent (via MCP) that screens scientific articles against project criteria and writes the results to Excel."
 readme = "README.md"
 requires-python = ">=3.11"
