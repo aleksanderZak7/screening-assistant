@@ -293,7 +293,8 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
     if openalex_api_key is not None:
         console.print(f"PDFs: [bold]{screening.articles_dir}[/bold]")
     if assessor is not None:
-        console.print(f"Full assessment: [bold]{screening.llm.model}[/bold] ({screening.llm.provider.value})")
+        console.print(f"Full assessment: [bold]{screening.llm.model}[/bold] ({screening.llm.provider.value}, article as "
+                      f"{screening.input.format.value})")
     try:
         summary: ResearchSummary = asyncio.run(
             _research(research, screening, scopus_api_key, repository, prescreener, openalex_api_key, screener, options)
@@ -345,7 +346,7 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         source_checker=_build_source_checker(config)
     )
     console.print(f"Articles: [bold]{config.articles_dir}[/bold]\tengine: [bold]{config.llm.provider.value}[/bold]\t"
-                  f"model: [bold]{config.llm.model}[/bold]")
+                  f"model: [bold]{config.llm.model}[/bold]\tarticle as: [bold]{config.input.format.value}[/bold]")
     
     try:
         summary: RunSummary = asyncio.run(service.run(RunOptions(should_force=force, only=tuple(only or ()), limit=limit)))
@@ -414,7 +415,7 @@ def estimate(config_path: ConfigArgument = DEFAULT_CONFIG_PATH) -> None:
 @app.command("trim-pdfs")
 def trim_pdfs(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
               output_dir: Annotated[Path | None, typer.Option("--output-dir", help="Default: <output folder>/trimmed_pdfs")] = None) -> None:
-    """Save copies of the PDFs exactly as the LLM receives them (without the reference list)."""
+    """Save the articles as the LLM receives them (without the reference list): PDFs, in text mode also .md files."""
     configure_logging(console)
     config: AppConfig = _load_screening_or_exit(config_path)
     target_dir: Path = output_dir if output_dir is not None else default_trim_dir(config)
@@ -429,7 +430,7 @@ def trim_pdfs(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         table.add_row(outcome.article_id, removed, str(len(outcome.kept_pages)))
         
     console.print(table)
-    console.print(f"Trimmed PDFs: [bold]{target_dir}[/bold]")
+    console.print(f"Saved in: [bold]{target_dir}[/bold]")
 
 
 @app.command("validate-config")
@@ -445,6 +446,7 @@ def validate_config(config_path: ConfigArgument = DEFAULT_CONFIG_PATH) -> None:
     
     endpoint: str = f" @ {config.llm.base_url}" if config.llm.base_url else ''
     console.print(f"Engine: {config.llm.provider.value}\tmodel: {config.llm.model}{endpoint}")
+    console.print(f"Article format: {config.input.format.value}")
     rules = config.source_check
     if rules.enabled:
         has_key: bool = rules.resolve_scopus_api_key() is not None

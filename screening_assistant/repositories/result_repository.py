@@ -9,7 +9,7 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
-from screening_assistant.core.config import AppConfig
+from screening_assistant.core.config import AppConfig, ArticleFormat
 from screening_assistant.documents.document import compute_file_sha256
 from screening_assistant.domain.result import ArticleResult
 
@@ -29,6 +29,9 @@ def compute_config_fingerprint(config: AppConfig) -> str:
         "project": config.project.model_dump(mode="json"),
         "columns": [column.model_dump(mode="json") for column in config.columns]
     }
+    if config.input.format != ArticleFormat.PDF:
+        # Left out for PDF, so results from before this setting existed stay valid.
+        relevant["article_format"] = config.input.format.value
     encoded: bytes = json.dumps(relevant, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:FINGERPRINT_LENGTH]
 

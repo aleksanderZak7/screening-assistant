@@ -1,4 +1,4 @@
-"""The screening agent: an LLM tool-calling loop over one article PDF, backed by the articles MCP server."""
+"""The screening agent: an LLM tool-calling loop over one article, backed by the articles MCP server."""
 
 import json
 import logging
@@ -15,10 +15,10 @@ from screening_assistant.agent.prompts import (
 )
 from screening_assistant.agent.submission_review import SubmissionReview, SubmissionReviewer, collect_flags
 from screening_assistant.agent.toolbox import INJECTED_ARGUMENT, ArticleTools, ToolOutput
-from screening_assistant.core.config import AppConfig
+from screening_assistant.core.config import AppConfig, ArticleFormat
 from screening_assistant.core.errors import ArticleProcessingError
 from screening_assistant.documents.document import compute_file_sha256
-from screening_assistant.domain.article import ArticleInfo, ArticlePdf
+from screening_assistant.domain.article import ArticleInfo, ArticlePdf, ArticleText
 from screening_assistant.domain.assessment import Assessment
 from screening_assistant.domain.result import ArticleResult, TokenUsage
 from screening_assistant.llm.client import ChatClient
@@ -61,16 +61,20 @@ class ArticleAgent:
         self._tool_definitions: list[ToolDefinition] | None = None
 
     async def assess(self, article_id: str, file_path: Path) -> ArticleResult:
-        """Assess one article PDF in a fresh conversation.
+        """Assess one article in a fresh conversation.
 
         Raises:
-            ArticleProcessingError: If the PDF cannot be read or no valid assessment was submitted.
+            ArticleProcessingError: If the article cannot be read or no valid assessment was submitted.
         """
         info: ArticleInfo = await self.tools.get_article(article_id)
-        pdf: ArticlePdf = await self.tools.get_article_pdf(article_id)
+        article: ArticlePdf | ArticleText = (
+            await self.tools.get_article_text(article_id)
+            if self.config.input.format == ArticleFormat.TEXT
+            else await self.tools.get_article_pdf(article_id)
+        )
         
         conversation = Conversation(
-            messages=[system_message(self.system_prompt), user_message(build_article_message(info, pdf))],
+            messages=[system_message(self.system_prompt), user_message(build_article_message(info, article))],
             has_text=info.has_text
         )
         
@@ -84,7 +88,7 @@ class ArticleAgent:
             file_sha256=compute_file_sha256(file_path),
             model=self.config.llm.model,
             processed_at=datetime.now(UTC).isoformat(timespec="seconds"),
-            references_stripped=pdf.references_removed,
+            references_stripped=article.references_removed,
             assessment=conversation.final,
             flags=collect_flags(self.config, self.reviewer, conversation.final, has_text=info.has_text),
             usage=conversation.usage,

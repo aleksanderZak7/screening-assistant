@@ -56,7 +56,7 @@ class SubmissionReview:
         if self.quote_problems:
             lines.append(
                 "Quote problems - these quotes were not found verbatim in the article text. Find the exact wording "
-                "in the PDF and copy it character for character (you can check it with verify_quote), or remove the "
+                "in the article and copy it character for character (you can check it with verify_quote), or remove the "
                 "quote and the claim it supports:"
             )
             lines.extend(f"- {problem}" for problem in self.quote_problems)

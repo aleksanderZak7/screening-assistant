@@ -8,7 +8,7 @@ class PayloadModel(BaseModel):
 
 
 class ArticleInfo(PayloadModel):
-    """What is known about an article without reading it; the model reads the PDF itself."""
+    """What is known about an article without reading it; the model reads the article itself."""
 
     article_id: str
     file_name: str
@@ -21,6 +21,14 @@ class ArticlePdf(PayloadModel):
     article_id: str
     file_name: str
     data_base64: str
+    original_page_numbers: list[int]
+    references_removed: bool
+
+
+class ArticleText(PayloadModel):
+    article_id: str
+    file_name: str
+    text: str
     original_page_numbers: list[int]
     references_removed: bool
 

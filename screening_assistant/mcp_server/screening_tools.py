@@ -1,6 +1,6 @@
 """Screening-mode MCP tools used by Claude Code.
 
-Claude Code reads the article PDF itself and submits its assessment here; this module validates it, verifies the
+Claude Code reads the article itself and submits its assessment here; this module validates it, verifies the
 quotes against the article text and stores the result - the same checks the built-in agent applies.
 """
 
@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from screening_assistant.agent.prompts import SUBMIT_TOOL_NAME, build_system_prompt
 from screening_assistant.agent.submission_review import SubmissionReview, SubmissionReviewer, collect_flags
-from screening_assistant.core.config import AppConfig
+from screening_assistant.core.config import AppConfig, ArticleFormat
 from screening_assistant.core.errors import DocumentError
 from screening_assistant.documents.document import compute_file_sha256
 from screening_assistant.domain.article import QuoteVerification
@@ -24,11 +24,15 @@ from screening_assistant.domain.result import ArticleResult
 from screening_assistant.mcp_server.article_store import ArticleStore, LoadedArticle
 from screening_assistant.repositories.result_repository import ResultRepository, compute_config_fingerprint
 
+READ_TEXT_STEP: str = "Read the WHOLE article, which is included in the task as text."
+READ_PDF_STEP: str = (
+    "Read the WHOLE article PDF named in the task with the Read tool (for long PDFs read it in page ranges until "
+    "you have seen every page). Its pages may differ from the original numbering - the task says how to map them."
+)
 CLAUDE_CODE_WORKFLOW: str = f"""
 
 # Working in this session
-1. Read the WHOLE article PDF named in the task with the Read tool (for long PDFs read it in page ranges until \
-you have seen every page). Its pages may differ from the original numbering - the task says how to map them.
+1. {{read_step}}
 2. Optionally check quotes with verify_quote(article_id, quote) before submitting.
 3. Call {SUBMIT_TOOL_NAME}(article_id=..., ...) with the complete assessment. If the reply says it was NOT \
 accepted, fix the listed problems and submit the complete assessment again."""
@@ -108,7 +112,8 @@ class ScreeningSession:
 
 
 def build_screening_instructions(config: AppConfig) -> str:
-    return build_system_prompt(config) + CLAUDE_CODE_WORKFLOW
+    read_step: str = READ_TEXT_STEP if config.input.format == ArticleFormat.TEXT else READ_PDF_STEP
+    return build_system_prompt(config) + CLAUDE_CODE_WORKFLOW.format(read_step=read_step)
 
 
 def _submit_description(config: AppConfig) -> str:

@@ -1,7 +1,7 @@
 """Article PDFs: discovery, hashing and text extraction for quote verification.
 
-The model always receives the PDF itself; the extracted text is used only internally (quote verification,
-detection of scanned PDFs, DOI).
+This plain text is used only internally (quote verification, detection of scanned PDFs, DOI). What the model
+receives is made by pdf_trimmer and text_extractor, so an extraction error there cannot confirm its own quotes.
 """
 
 import hashlib

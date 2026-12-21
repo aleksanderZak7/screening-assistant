@@ -26,7 +26,8 @@
     "output_language": "en",
     "strip_references": true,
     "input": {
-      "recursive": false
+      "recursive": false,
+      "format": "text"
     },
 
     "llm": {

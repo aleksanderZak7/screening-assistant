@@ -9,7 +9,7 @@ from mcp.types import CallToolResult, Tool
 from pydantic import BaseModel, ValidationError
 
 from screening_assistant.core.errors import ArticleProcessingError
-from screening_assistant.domain.article import ArticleInfo, ArticlePdf, QuoteVerification
+from screening_assistant.domain.article import ArticleInfo, ArticlePdf, ArticleText, QuoteVerification
 from screening_assistant.llm.messages import ToolDefinition
 
 INJECTED_ARGUMENT: str = "article_id"
@@ -30,6 +30,8 @@ class ArticleTools(Protocol):
     async def get_article(self, article_id: str) -> ArticleInfo: ...
 
     async def get_article_pdf(self, article_id: str) -> ArticlePdf: ...
+
+    async def get_article_text(self, article_id: str) -> ArticleText: ...
 
     async def verify_quote(self, article_id: str, quote: str) -> QuoteVerification: ...
 
@@ -64,6 +66,9 @@ class McpArticleTools:
 
     async def get_article_pdf(self, article_id: str) -> ArticlePdf:
         return await self._call_typed("get_article_pdf", {"article_id": article_id}, ArticlePdf)
+
+    async def get_article_text(self, article_id: str) -> ArticleText:
+        return await self._call_typed("get_article_text", {"article_id": article_id}, ArticleText)
 
     async def verify_quote(self, article_id: str, quote: str) -> QuoteVerification:
         return await self._call_typed("verify_quote", {"article_id": article_id, "quote": quote}, QuoteVerification)

@@ -31,6 +31,8 @@ CHARACTER_MAP: dict[int, str] = str.maketrans(
 )
 ELLIPSIS_SPLIT: re.Pattern[str] = re.compile(r"\s*(?:\.\.\.|…|\[\.\.\.\]|\[…\])\s*")
 HYPHENATED_LINE_BREAK: re.Pattern[str] = re.compile(r"(\w)-\s*\n\s*(\w)")
+# Markup of the text sent to the model that may be copied into a quote.
+MARKUP_TAG: re.Pattern[str] = re.compile(r"</?(?:sup|sub)>", re.IGNORECASE)
 WHITESPACE: re.Pattern[str] = re.compile(r"\s+")
 # Shorter fragments around an ellipsis ("the ... model") match almost anywhere, so they are ignored.
 MIN_SEGMENT_CHARS: int = 12
@@ -46,7 +48,7 @@ def normalize(text: str) -> str:
 
 
 def _split_segments(quote: str) -> list[str]:
-    cleaned: str = quote.strip().strip("\"'").strip()
+    cleaned: str = MARKUP_TAG.sub('', quote).strip().strip("\"'").strip()
     segments: list[str] = [normalize(part) for part in ELLIPSIS_SPLIT.split(cleaned)]
     non_empty: list[str] = [segment for segment in segments if segment]
     long_segments: list[str] = [segment for segment in non_empty if len(segment) >= MIN_SEGMENT_CHARS]

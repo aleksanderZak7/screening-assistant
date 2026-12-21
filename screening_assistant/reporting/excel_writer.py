@@ -238,6 +238,7 @@ def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, re
         ("Model", config.llm.model),
         ("Engine", config.llm.provider.value),
         ("LLM base URL", config.llm.base_url or '-'),
+        ("Article format", config.input.format.value),
         ("Articles directory", str(config.articles_dir)),
         ("Articles in workbook", len(results)),
         ("Assessed in this run", run.processed),

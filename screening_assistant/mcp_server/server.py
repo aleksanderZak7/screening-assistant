@@ -17,7 +17,8 @@ from screening_assistant.core.config import DEFAULT_QUOTE_THRESHOLD, AppConfig, 
 from screening_assistant.core.errors import DocumentError, ScreeningError
 from screening_assistant.documents.document import Document
 from screening_assistant.documents.pdf_trimmer import TrimmedPdf, prepare_pdf_for_model
-from screening_assistant.domain.article import ArticleInfo, ArticlePdf, QuoteVerification
+from screening_assistant.documents.text_extractor import ExtractedText, extract_text
+from screening_assistant.domain.article import ArticleInfo, ArticlePdf, ArticleText, QuoteVerification
 from screening_assistant.mcp_server.article_store import ArticleStore, ServerSettings, server_settings_from_config
 from screening_assistant.mcp_server.prescreen_server import create_prescreen_server
 from screening_assistant.mcp_server.screening_tools import register_screening_tools
@@ -25,7 +26,7 @@ from screening_assistant.repositories.result_repository import JsonResultReposit
 
 SERVER_INSTRUCTIONS: str = "Access to the scientific article PDFs that are being screened."
 SCREENING_SERVER_INSTRUCTIONS: str = (
-    "Screening of scientific articles. Start with get_screening_instructions, read the article PDF and submit "
+    "Screening of scientific articles. Start with get_screening_instructions, read the article and submit "
     "the assessment with submit_assessment."
 )
 
@@ -47,12 +48,13 @@ def _expected_errors_as_tool_errors(func: Callable[P, R]) -> Callable[P, R]:
 
 
 def create_server(settings: ServerSettings, *, config: AppConfig | None = None, repository: ResultRepository | None = None) -> MCPServer:
-    """Build the MCP server with the tools get_article, get_article_pdf and verify_quote.
+    """Build the MCP server with the tools get_article, get_article_pdf, get_article_text and verify_quote.
 
     Args:
         settings: Where the articles are and how they are prepared.
         config: When given, the server runs in screening mode for Claude Code: it adds get_screening_instructions
-            and submit_assessment and leaves out get_article_pdf (Claude Code reads a PDF copy from disk).
+            and submit_assessment and leaves out get_article_pdf and get_article_text (Claude Code gets the article
+            with its task).
         repository: Result storage for screening mode; defaults to the JSON cache of the config.
     """
     store = ArticleStore(settings)
@@ -84,6 +86,20 @@ def create_server(settings: ServerSettings, *, config: AppConfig | None = None, 
             references_removed=prepared.references_removed
         )
 
+    @_expected_errors_as_tool_errors
+    def get_article_text(article_id: str) -> ArticleText:
+        """Return the article as Markdown text with original page numbers, without the reference list when enabled."""
+        path: Path = store.resolve_path(article_id)
+        prepared: TrimmedPdf = prepare_pdf_for_model(path, remove_references=settings.should_strip_references)
+        extracted: ExtractedText = extract_text(prepared, path.name)
+        return ArticleText(
+            article_id=article_id,
+            file_name=path.name,
+            text=extracted.text,
+            original_page_numbers=list(extracted.original_page_numbers),
+            references_removed=extracted.references_removed
+        )
+
     @server.tool()
     @_expected_errors_as_tool_errors
     def verify_quote(article_id: str, quote: str) -> QuoteVerification:
@@ -95,6 +111,7 @@ def create_server(settings: ServerSettings, *, config: AppConfig | None = None, 
 
     if config is None:
         server.add_tool(get_article_pdf)
+        server.add_tool(get_article_text)
     else:
         result_repository: ResultRepository = (
             repository if repository is not None else JsonResultRepository(config.resolved_cache_dir)

@@ -200,6 +200,7 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
             summary.openalex_remaining_usd if summary.openalex_remaining_usd is not None else '-' # type: ignore
         ),
         ("Assessment engine", f"{screening.llm.provider.value}, {screening.llm.model}"),
+        ("Article format", screening.input.format.value),
         ("Assessed in this run", summary.assessed),
         (
             "Assessment tokens in this run (in / out)",

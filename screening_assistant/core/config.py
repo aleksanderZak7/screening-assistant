@@ -45,12 +45,20 @@ class Effort(StrEnum):
     MAX = "max"
 
 
+class ArticleFormat(StrEnum):
+    """How the model receives an article."""
+
+    TEXT = "text"  # Markdown made from the PDF's text layer; fewer tokens
+    PDF = "pdf"  # the PDF itself, with an image of every page
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class InputConfig(StrictModel):
     recursive: bool = False
+    format: ArticleFormat = ArticleFormat.TEXT
 
 
 class ClaudeCodeConfig(StrictModel):
