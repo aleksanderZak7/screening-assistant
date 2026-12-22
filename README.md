@@ -54,7 +54,7 @@ Sheets (research mode adds a `research` sheet in front, see [Research mode](#res
 
 - `accepted`: articles the model accepted that also pass the source filter.
 - `rejected`: articles the model rejected, plus articles rejected by the source filter (with the reason in "Decision rationale").
-- `_run_info`: the last run's date, engine, model, counts, errors, token usage and source-check settings, plus the topic, criteria and column instructions used.
+- `_run_info`: a block for every run, the newest at the bottom, with its date, engine, model, counts, errors, token usage and source-check settings, plus the topic, criteria and column instructions used.
 
 Columns, in this order:
 
@@ -172,9 +172,9 @@ Every command reads `config.json` from the current folder; pass another path as 
 | `validate-config` | checks the config and shows the research settings, the columns and the source-check settings |
 | `estimate` | estimates tokens (with `input.format: "pdf"` also an image of every page) and the cost; for a folder of PDFs, not for research mode |
 | `trim-pdfs [--output-dir DIR]` | saves the articles as sent to the model (default `output/trimmed_pdfs`): trimmed PDFs, in text mode also `.md` files; for a folder of PDFs, not for research mode |
-| `run [--only file.pdf] [--limit N] [--force] [-v]` | assesses the articles and writes the workbook |
+| `run [--only file.pdf] [--limit N] [--force] [-v]` | assesses the articles and adds them to the workbook |
 | `run [--limit N] [--stop-after STEP] [--refresh-search] [--force] [-v]` | the same command with `research.enabled`: searches, prescreens, downloads and assesses |
-| `rebuild-excel` | rebuilds the workbook from the cache without calling the model |
+| `rebuild-excel` | rewrites the rows of the current articles from the cache without calling the model |
 
 A good first step is `run --limit 2` and a look at the workbook before running the whole folder. If the workbook is open in Excel, the program writes a timestamped copy instead.
 
@@ -229,7 +229,7 @@ Each record goes through all the steps before the next one starts:
 
 ### The workbook of research mode
 
-`research.output_file` has four sheets: `research`, `accepted`, `rejected` and `_run_info`. The `research` sheet has a row for every record looked at, in Scopus order: the bibliographic data, the keywords of your query, the status, the prescreening decision with its reason and quotes, the PDF and its license, and the source data. The other sheets are the same as in [The workbook](#the-workbook). As the PDF is deleted, the File cell links to the article's DOI.
+`research.output_file` has four sheets: `research`, `accepted`, `rejected` and `_run_info`. The `research` sheet has a row for every record looked at, in Scopus order, with records of later queries added below: the bibliographic data, the keywords of your query, the status, the prescreening decision with its reason and quotes, the PDF and its license, and the source data. The other sheets are the same as in [The workbook](#the-workbook). As the PDF is deleted, the File cell links to the article's DOI.
 
 | Status | Meaning |
 |---|---|
@@ -326,7 +326,7 @@ A Scopus key is issued at dev.elsevier.com; access to the metrics usually requir
 
 - Only `.pdf` files are read (case-insensitive extension). **Archives (`.zip`, `.7z`, `.rar`...) are not opened** and other files are ignored: extract archives into `articles_dir` (or a subfolder, with `input.recursive: true`) first.
 - The cache keeps one JSON file per article, overwritten when the article is assessed again; there is no history of earlier assessments.
-- The workbook is rebuilt from the cache for the PDFs currently in `articles_dir`. Removing a PDF from the folder removes it from the workbook, but its cached result stays and is reused if the file comes back unchanged.
+- The cache is keyed by file name. Two different PDFs with the same name in two folders both get a row in the workbook, but going back to the first folder assesses its PDF again.
 - Delete `output/cache` (or use `run --force`) to assess everything again.
 
 ## Project structure
