@@ -193,7 +193,10 @@ def _print_research_summary(summary: ResearchSummary, output_file: Path) -> None
             f"PDFs downloaded in this run: {summary.downloaded}. "
             f"OpenAlex budget left: ${summary.openalex_remaining_usd:.2f}."
         )
-    console.print(f"Kept articles: {summary.kept} of the requested {summary.limit}.")
+    console.print(
+        f"New articles in this run: [bold]{summary.kept}[/bold] of the requested {summary.limit}. "
+        f"This query so far: [bold]{summary.total_kept}[/bold]."
+    )
     if summary.stopped_reason:
         console.print(f"[yellow]Stopped: {summary.stopped_reason}. Run again to continue.[/yellow]")
     elif summary.kept < summary.limit:
@@ -287,7 +290,7 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
         raise typer.Exit(code=EXIT_USAGE_ERROR) from e
     screener = CandidateScreener(screening, results, assessor, should_force=should_force)
     screening.articles_dir.mkdir(parents=True, exist_ok=True)
-    console.print(f"Research: [bold]{research.query}[/bold] (until {options.limit} articles are kept)")
+    console.print(f"Research: [bold]{research.query}[/bold] (up to {options.limit} new articles)")
     if prescreener is not None:
         console.print(f"Prescreening: [bold]{PRESCREEN_MODEL}[/bold] ({screening.llm.provider.value})")
     if openalex_api_key is not None:
@@ -314,7 +317,7 @@ def _run_research(config_file: ConfigFile, config_path: Path, stop_after: Resear
 def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         force: Annotated[bool, typer.Option("--force", help="Re-assess articles even if a stored result exists.")] = False,
         only: Annotated[list[str] | None, typer.Option("--only", help="Assess only this file (repeatable).")] = None,
-        limit: Annotated[int | None, typer.Option("--limit", min=1, help=f"Assess at most N articles (default: all). Research mode: search until N articles are downloaded, records dropped earlier do not count (default: {DEFAULT_KEPT_LIMIT}).")] = None,
+        limit: Annotated[int | None, typer.Option("--limit", min=1, help=f"Assess at most N articles (default: all). Research mode: N new articles in this run; those from earlier runs and records dropped on the way do not count (default: {DEFAULT_KEPT_LIMIT}).")] = None,
         stop_after: Annotated[ResearchStage | None, typer.Option("--stop-after", help="Research mode: last step to run.")] = None,
         refresh_search: Annotated[bool, typer.Option("--refresh-search", help="Research mode: search Scopus again instead of reusing the saved search.")] = False,
         verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:

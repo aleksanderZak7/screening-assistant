@@ -94,6 +94,8 @@ class ResearchSummary:
     is_from_snapshot: bool = False
     processed: int = 0
     limit: int = 0
+    # Articles that got through the last step in this run; `limit` applies to these.
+    kept: int = 0
     # Articles waiting for a later step of this run do not count, e.g. SOURCE_CHECKED in a run that prescreens
     kept_statuses: frozenset[CandidateStatus] = KEPT_STATUSES
     prompt_tokens: int = 0
@@ -108,5 +110,6 @@ class ResearchSummary:
     errors: dict[str, str] = field(default_factory=dict)
 
     @property
-    def kept(self) -> int:
+    def total_kept(self) -> int:
+        """Kept articles of the query, those from earlier runs included."""
         return sum(count for status, count in self.status_counts.items() if status in self.kept_statuses)

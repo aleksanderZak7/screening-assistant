@@ -88,7 +88,7 @@ ProgressCallback = Callable[[Candidate], None]
 
 @dataclass(frozen=True)
 class ResearchOptions:
-    """`limit` is the number of kept articles to collect - dropped ones (e.g. by the source filter) do not count."""
+    """`limit` is the number of new articles to collect in this run."""
 
     should_refresh_search: bool = False
     limit: int = DEFAULT_KEPT_LIMIT
@@ -184,6 +184,7 @@ class ResearchService:
             summary.total_results = scan.total_results
             summary.openalex_remaining_usd = self.downloader.remaining_usd if self.downloader is not None else None
             summary.is_from_snapshot = not scan.is_searched and scan.searched_at is not None
+            summary.status_counts.update(candidate.status for candidate in self._load_candidates(list(scan.known_ids)))
             candidates: list[Candidate] = self._load_candidates(scan.visited_ids)
             results: list[ArticleResult] = (
                 collect_candidate_results(candidates, self.screener.results) if self.screener is not None else []
@@ -270,9 +271,15 @@ class ResearchService:
         """
         candidate_id: str = candidate.candidate_id
         scan.visited_ids.append(candidate_id)
+        assessed_before: int = summary.assessed
         try:
             updated: Candidate = await self._advance(candidate, summary)
             scan.consecutive_failures = 0
+            is_new: bool = candidate.status not in summary.kept_statuses or summary.assessed > assessed_before
+            
+            if is_new and updated.status in summary.kept_statuses:
+                summary.kept += 1
+                
             if updated != candidate:
                 summary.processed += 1
                 if self.on_progress is not None:
@@ -285,9 +292,6 @@ class ResearchService:
             scan.consecutive_failures += 1
             if scan.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                 raise FatalLlmError(f"{MAX_CONSECUTIVE_FAILURES} records in a row failed, the last one with: {e}") from e
-        finally:
-            stored: Candidate | None = self.repository.find(candidate_id)
-            summary.status_counts[stored.status if stored is not None else candidate.status] += 1
 
     async def _advance(self, candidate: Candidate, summary: ResearchSummary) -> Candidate:
         """Take the candidate through the steps and save it; results of finished steps are reused."""

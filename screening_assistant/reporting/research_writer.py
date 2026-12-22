@@ -203,8 +203,9 @@ def build_research_run_info(research: ResearchConfig, screening: AppConfig, summ
         ("Run started at", summary.started_at.isoformat(timespec="seconds")),
         ("Scopus query", research.query),
         ("Search keywords", extract_search_keywords(research.query)),
-        ("Limit of kept articles (--limit)", summary.limit or '-'),
-        ("Kept articles", summary.kept),
+        ("Limit of new articles (--limit)", summary.limit or '-'),
+        ("New articles in this run", summary.kept),
+        ("Articles of this query so far", summary.total_kept),
         ("Searched at", summary.searched_at or '-'),
         ("Results in Scopus", summary.total_results if summary.total_results is not None else '-'),
         ("Search reused from the saved snapshot", "yes" if summary.is_from_snapshot else "no"),
@@ -236,12 +237,8 @@ def build_research_run_info(research: ResearchConfig, screening: AppConfig, summ
 
 
 def write_research_workbook(existing: Path, output_file: Path, candidates: list[Candidate], results: list[ArticleResult],
-                            research: ResearchConfig, screening: AppConfig, summary: ResearchSummary, *,
-                            should_refresh: bool = False) -> None:
-    """Add records and results to the research, accepted and rejected sheets and the run to _run_info.
-
-    New rows keep the Scopus relevance order; see write_workbook for the arguments shared with it.
-    """
+                            research: ResearchConfig, screening: AppConfig, summary: ResearchSummary, *, should_refresh: bool = False) -> None:
+    """Add records and results to the research, accepted and rejected sheets and the run to _run_info."""
     labels: Labels = get_labels(screening.output_language)
     research_labels: ResearchLabels = get_research_labels(screening.output_language)
     workbook: Workbook = open_workbook(existing)
