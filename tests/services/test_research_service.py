@@ -259,18 +259,16 @@ async def test_limit_searches_until_enough_articles_are_kept(config_file: Config
     assert summary.processed == 12
 
 
-async def test_same_limit_again_makes_no_calls_and_a_higher_one_continues(config_file: ConfigFile) -> None:
+async def test_same_limit_again_continues_with_new_articles(config_file: ConfigFile) -> None:
     await _service(config_file, FakeSearcher(_many_records()), FakeChecker()).run(ResearchOptions(limit=2))
 
     searcher = FakeSearcher(_many_records())
     checker = FakeChecker()
-    repeated: ResearchSummary = await _service(config_file, searcher, checker).run(ResearchOptions(limit=2))
-    assert (searcher.calls, checker.checked, repeated.kept) == (0, [], 2)
+    summary: ResearchSummary = await _service(config_file, searcher, checker).run(ResearchOptions(limit=1))
 
-    extended: ResearchSummary = await _service(config_file, searcher, checker).run(ResearchOptions(limit=3))
     assert searcher.calls == 1
     assert checker.checked == [f"{WEAK_DOI}.7", f"{WEAK_DOI}.8", f"{GOOD_DOI}.9"]
-    assert extended.kept == 3
+    assert (summary.kept, summary.total_kept) == (1, 3)
 
 
 async def test_limit_higher_than_the_results_ends_without_searching_again(config_file: ConfigFile) -> None:
@@ -279,7 +277,7 @@ async def test_limit_higher_than_the_results_ends_without_searching_again(config
 
     summary: ResearchSummary = await _service(config_file, searcher, FakeChecker()).run(ResearchOptions(limit=50))
 
-    assert summary.kept == 4
+    assert (summary.kept, summary.total_kept) == (0, 4)
     assert searcher.calls == 0
 
 

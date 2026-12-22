@@ -185,6 +185,31 @@ async def test_limit_counts_rejected_articles_too(config_file: ConfigFile) -> No
     assert assessor.assessed == [file_name(FIRST), file_name(SECOND)]
 
 
+async def test_limit_starts_from_zero_in_every_run_and_includes_waiting_pdfs(config_file: ConfigFile) -> None:
+    await _run(config_file, FakeAssessor(), limit=1)
+    await _run(config_file, FakeAssessor(quota_after=0))
+    assert _temp_files(config_file) == [file_name(SECOND)]
+
+    assessor = FakeAssessor()
+    summary: ResearchSummary = await _run(config_file, assessor, limit=1)
+
+    assert assessor.assessed == [file_name(SECOND)]
+    assert (summary.kept, summary.total_kept) == (1, 2)
+
+
+async def test_limit_also_applies_to_forced_assessments(config_file: ConfigFile) -> None:
+    await _run(config_file, FakeAssessor())
+    forced = FakeAssessor()
+    await _run(config_file, forced, should_force=True, limit=1)
+    assert forced.assessed == [file_name(FIRST)]
+
+
+async def test_failed_article_does_not_use_up_the_limit(config_file: ConfigFile) -> None:
+    assessor = FakeAssessor(failing=(FIRST,))
+    summary: ResearchSummary = await _run(config_file, assessor, limit=1)
+    assert (assessor.assessed, summary.kept) == ([file_name(SECOND)], 1)
+
+
 async def test_second_run_neither_downloads_nor_assesses(config_file: ConfigFile) -> None:
     await _run(config_file, FakeAssessor())
     assessor = FakeAssessor()

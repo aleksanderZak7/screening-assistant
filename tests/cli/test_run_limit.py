@@ -1,4 +1,4 @@
-"""The default of `run --limit`: 100 kept articles in research mode, every PDF in plain screening."""
+"""The default of `run --limit`: 100 new articles in research mode, every PDF in plain screening."""
 
 from datetime import datetime
 from pathlib import Path
