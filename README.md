@@ -184,7 +184,7 @@ When the model's limit or credit runs out, `run` stops, writes the workbook with
 
 ```
 Scopus Search ─► source check and filter ─► prescreening ─► open-access PDF ─► full assessment ─► Excel
- (your query)      (Crossref, CiteScore)      (Sonnet)         (OpenAlex)        (your engine)
+ (your query)      (Crossref, CiteScore)      (Agent)         (OpenAlex)        (your engine)
 ```
 
 Each record goes through all the steps before the next one starts:
