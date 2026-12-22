@@ -226,4 +226,5 @@ __marimo__/
 config.json
 articles/
 output/
+config/
 temp/
