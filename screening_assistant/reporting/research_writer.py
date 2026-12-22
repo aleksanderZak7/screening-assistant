@@ -1,12 +1,10 @@
-"""Writes the research workbook: 'research' (one row per Scopus record), 'accepted', 'rejected' and '_run_info'."""
+"""Writes a new or an existing research workbook: 'research' (one row per Scopus record), 'accepted', 'rejected' and '_run_info'."""
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.worksheet import Worksheet
 
 from screening_assistant.core.config import AppConfig, ResearchConfig
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
@@ -16,27 +14,35 @@ from screening_assistant.domain.result import ArticleResult
 from screening_assistant.domain.search_query import extract_search_keywords
 from screening_assistant.domain.source import SourceInfo
 from screening_assistant.reporting.excel_writer import (
-    ACCEPTED_SHEET,
     DEFAULT_COLUMN_WIDTH,
     DOI_RESOLVER,
     FLAG_FILL,
     LINK_FONT,
     NARROW_COLUMN_WIDTH,
-    REJECTED_SHEET,
-    RUN_INFO_KEY_WIDTH,
-    RUN_INFO_SHEET,
-    RUN_INFO_VALUE_WIDTH,
     WIDE_COLUMN_WIDTH,
-    WRAP,
-    CellValue,
     describe_source_check,
-    fill_results_sheet,
-    is_accepted,
     project_rows,
-    style_header,
     truncate,
+    update_results,
 )
-from screening_assistant.reporting.labels import Labels, ResearchLabels, get_labels, get_research_labels
+from screening_assistant.reporting.labels import (
+    LABELS_BY_LANGUAGE,
+    Labels,
+    ResearchLabels,
+    get_labels,
+    get_research_labels,
+)
+from screening_assistant.reporting.sheet_updater import (
+    GENERATED_AT,
+    RUN_INFO_SHEET,
+    CellValue,
+    SheetUpdater,
+    append_run_info,
+    get_or_create_sheet,
+    make_change_check,
+    open_workbook,
+    save_atomically,
+)
 
 RESEARCH_SHEET: str = "research"
 KEYWORD_JOINER: str = "; "
@@ -136,47 +142,64 @@ def _research_column_width(header: str, labels: Labels) -> int:
     return DEFAULT_COLUMN_WIDTH
 
 
-def _link_cells(sheet: Worksheet, candidate: Candidate, headers: list[str], labels: Labels) -> None:
-    cells = sheet[sheet.max_row]
+def _candidate_links(candidate: Candidate, labels: Labels) -> dict[str, str]:
     record: ScopusRecord = candidate.record
-    links: list[tuple[str, str | None]] = [
-        (labels.title, record.scopus_url),
-        (labels.doi, f"{DOI_RESOLVER}{record.doi}" if record.doi else None)
-    ]
+    links: dict[str, str] = {}
+    if record.scopus_url:
+        links[labels.title] = record.scopus_url
+    if record.doi:
+        links[labels.doi] = f"{DOI_RESOLVER}{record.doi}"
     # Elsevier requires a displayed CiteScore to link to the title's Scopus page
-    if labels.citescore in headers and candidate.source is not None:
-        links.append((labels.citescore, candidate.source.scopus_url))
-    for header, url in links:
-        if url:
-            cell = cells[headers.index(header)]
-            cell.hyperlink = url # type: ignore
-            cell.font = LINK_FONT
+    if candidate.source is not None and candidate.source.scopus_url:
+        links[labels.citescore] = candidate.source.scopus_url
+    return links
 
 
-def fill_research_sheet(sheet: Worksheet, candidates: list[Candidate], query: str, screening: AppConfig,
-                        labels: Labels, research_labels: ResearchLabels) -> None:
+def _index_candidates(updater: SheetUpdater) -> dict[str, int]:
+    """Row of every record by its DOI, or by its title when it has none."""
+    doi_column: int | None = updater.find_column({labels.doi for labels in LABELS_BY_LANGUAGE.values()})
+    title_column: int | None = updater.find_column({labels.title for labels in LABELS_BY_LANGUAGE.values()})
+    index: dict[str, int] = {}
+    for row in updater.data_rows():
+        for column in (doi_column, title_column):
+            value: object = updater.sheet.cell(row=row, column=column).value if column is not None else None
+            if value:
+                index.setdefault(str(value).strip().lower(), row)
+                break
+    return index
+
+
+def update_research_sheet(workbook: Workbook, candidates: list[Candidate], query: str, screening: AppConfig, labels: Labels,
+                          research_labels: ResearchLabels, is_changed: Callable[[str], bool]) -> int:
+    """Add the records missing from the sheet, rewrite those that got further; returns the number of records in it."""
     search_keywords: str = extract_search_keywords(query)
-    headers: list[str] = build_research_headers(screening, labels, research_labels)
-    sheet.append(headers)
-    style_header(sheet)
+    updater = SheetUpdater(
+        get_or_create_sheet(workbook, RESEARCH_SHEET),
+        build_research_headers(screening, labels, research_labels),
+        lambda header: _research_column_width(header, labels)
+    )
+    rows: dict[str, int] = _index_candidates(updater)
     for candidate in candidates:
-        sheet.append(build_research_row(candidate, search_keywords, screening, labels, research_labels))
-        for cell in sheet[sheet.max_row]:
-            cell.alignment = WRAP
-            if candidate.status in DROPPED_STATUSES:
-                cell.fill = FLAG_FILL
-        _link_cells(sheet, candidate, headers, labels)
-    for index, header in enumerate(headers, start=1):
-        sheet.column_dimensions[get_column_letter(index)].width = _research_column_width(header, labels)
-    sheet.freeze_panes = "B2"
-    sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{sheet.max_row}"
+        row: int | None = rows.get((candidate.record.doi or candidate.record.title).strip().lower())
+        if row is not None and not is_changed(candidate.updated_at):
+            continue
+        updater.write(
+            build_research_row(candidate, search_keywords, screening, labels, research_labels),
+            row=row,
+            fill=FLAG_FILL if candidate.status in DROPPED_STATUSES else None,
+            links=_candidate_links(candidate, labels),
+            link_font=LINK_FONT
+        )
+    count: int = updater.row_count
+    updater.finish()
+    return count
 
 
-def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening: AppConfig,
-                           summary: ResearchSummary, candidates: list[Candidate],
-                           research_labels: ResearchLabels) -> None:
-    rows: list[tuple[str, CellValue]] = [
-        ("Generated at", datetime.now().isoformat(timespec="seconds")),
+def build_research_run_info(research: ResearchConfig, screening: AppConfig, summary: ResearchSummary,
+                            candidates: list[Candidate], record_count: int,
+                            research_labels: ResearchLabels) -> list[tuple[str, CellValue]]:
+    return [
+        (GENERATED_AT, datetime.now().isoformat(timespec="seconds")),
         ("Run started at", summary.started_at.isoformat(timespec="seconds")),
         ("Scopus query", research.query),
         ("Search keywords", extract_search_keywords(research.query)),
@@ -185,7 +208,7 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         ("Searched at", summary.searched_at or '-'),
         ("Results in Scopus", summary.total_results if summary.total_results is not None else '-'),
         ("Search reused from the saved snapshot", "yes" if summary.is_from_snapshot else "no"),
-        ("Records in workbook", len(candidates)),
+        ("Records in workbook", record_count),
         ("Processed in this run", summary.processed),
         *(
             (f"Status: {research_labels.status_texts[status]}", count)
@@ -210,37 +233,25 @@ def fill_research_run_info(sheet: Worksheet, research: ResearchConfig, screening
         *project_rows(screening),
         *((f"ERROR: {candidate_id}", message) for candidate_id, message in summary.errors.items())
     ]
-    for key, value in rows:
-        sheet.append([key, value])
-    for row in sheet.iter_rows():
-        row[0].font = Font(bold=True)
-        for cell in row:
-            cell.alignment = WRAP
-    sheet.column_dimensions['A'].width = RUN_INFO_KEY_WIDTH
-    sheet.column_dimensions['B'].width = RUN_INFO_VALUE_WIDTH
 
 
-def write_research_workbook(output_file: Path, candidates: list[Candidate], results: list[ArticleResult],
-                            research: ResearchConfig, screening: AppConfig, summary: ResearchSummary) -> None:
-    """Write the research, accepted, rejected and _run_info sheets; rows keep the Scopus relevance order."""
+def write_research_workbook(existing: Path, output_file: Path, candidates: list[Candidate], results: list[ArticleResult],
+                            research: ResearchConfig, screening: AppConfig, summary: ResearchSummary, *,
+                            should_refresh: bool = False) -> None:
+    """Add records and results to the research, accepted and rejected sheets and the run to _run_info.
+
+    New rows keep the Scopus relevance order; see write_workbook for the arguments shared with it.
+    """
     labels: Labels = get_labels(screening.output_language)
     research_labels: ResearchLabels = get_research_labels(screening.output_language)
-    workbook = Workbook()
-    research_sheet: Worksheet | None = workbook.active
-    
-    if research_sheet is None:
-        raise ValueError("Workbook has no active sheet!")
-    
-    research_sheet.title = RESEARCH_SHEET
-    fill_research_sheet(research_sheet, candidates, research.query, screening, labels, research_labels)
-    fill_results_sheet(
-        workbook.create_sheet(ACCEPTED_SHEET), [r for r in results if is_accepted(r, screening)], screening, labels
+    workbook: Workbook = open_workbook(existing)
+    is_changed: Callable[[str], bool] = make_change_check(workbook, should_refresh=should_refresh)
+    count: int = update_research_sheet(
+        workbook, candidates, research.query, screening, labels, research_labels, is_changed
     )
-    fill_results_sheet(
-        workbook.create_sheet(REJECTED_SHEET), [r for r in results if not is_accepted(r, screening)], screening, labels
+    update_results(workbook, results, screening, labels, existing.parent, is_changed)
+    append_run_info(
+        get_or_create_sheet(workbook, RUN_INFO_SHEET),
+        build_research_run_info(research, screening, summary, candidates, count, research_labels)
     )
-    fill_research_run_info(
-        workbook.create_sheet(RUN_INFO_SHEET), research, screening, summary, candidates, research_labels
-    )
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_file)
+    save_atomically(workbook, output_file)

@@ -1,38 +1,42 @@
-"""Writes the screening results into one workbook with 'accepted' and 'rejected' sheets."""
+"""Writes the screening results into the 'accepted' and 'rejected' sheets of a new or an existing workbook."""
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.styles import Font, PatternFill
 
 from screening_assistant.core.config import AppConfig
 from screening_assistant.domain.assessment import Assessment, ColumnValue, Decision, Quote
 from screening_assistant.domain.result import ArticleResult, RunSummary
 from screening_assistant.domain.source import SourceInfo, SourceRejection
-from screening_assistant.reporting.labels import Labels, get_labels
+from screening_assistant.reporting.labels import LABELS_BY_LANGUAGE, Labels, get_labels
+from screening_assistant.reporting.sheet_updater import (
+    GENERATED_AT,
+    RUN_INFO_SHEET,
+    CellValue,
+    SheetUpdater,
+    append_run_info,
+    get_or_create_sheet,
+    link_key,
+    make_change_check,
+    open_workbook,
+    save_atomically,
+)
 from screening_assistant.sources.checker import screen_source
 
 ACCEPTED_SHEET: str = "accepted"
 REJECTED_SHEET: str = "rejected"
-RUN_INFO_SHEET: str = "_run_info"
 
 EXCEL_CELL_LIMIT: int = 32_000
-HEADER_FILL = PatternFill("solid", fgColor="DDE5F0")
 FLAG_FILL = PatternFill("solid", fgColor="FFF2CC")
 LINK_FONT = Font(color="0563C1", underline="single")
-WRAP = Alignment(wrap_text=True, vertical="top")
 WIDE_COLUMN_WIDTH: int = 60
 DEFAULT_COLUMN_WIDTH: int = 45
 NARROW_COLUMN_WIDTH: int = 11
-RUN_INFO_KEY_WIDTH: int = 32
-RUN_INFO_VALUE_WIDTH: int = 100
 
 DOI_RESOLVER: str = "https://doi.org/"
-
-CellValue = str | int
 
 
 def truncate(text: str) -> str:
@@ -164,50 +168,89 @@ def _column_width(header: str, labels: Labels) -> int:
     return DEFAULT_COLUMN_WIDTH
 
 
-def style_header(sheet: Worksheet) -> None:
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
-        cell.fill = HEADER_FILL
-        cell.alignment = WRAP
-
-
-def _append_result(sheet: Worksheet, result: ArticleResult, config: AppConfig, labels: Labels,
-                   headers: list[str]) -> None:
-    sheet.append(build_row(result, config, labels))
-    row_cells = sheet[sheet.max_row]
-    for cell in row_cells:
-        cell.alignment = WRAP
-        if result.flags:
-            cell.fill = FLAG_FILL
-
-    file_cell = row_cells[-1]
+def _file_link(result: ArticleResult) -> str:
     path: Path = Path(result.file_path)
     doi: str | None = result.source.doi if result.source is not None else None
-    if doi and not path.exists():
-        # Research mode deletes the PDF after the assessment
-        file_cell.value = f"{DOI_RESOLVER}{doi}"
-        file_cell.hyperlink = file_cell.value # type: ignore
-    else:
-        file_cell.hyperlink = path.resolve().as_uri() # type: ignore
-    file_cell.font = LINK_FONT
+    # Research mode deletes the PDF after the assessment
+    return f"{DOI_RESOLVER}{doi}" if doi and not path.exists() else path.resolve().as_uri()
+
+
+def _result_keys(result: ArticleResult, base_dir: Path) -> list[str]:
+    """How the article's row can be recognised: by its file, or by its DOI link once the PDF is gone."""
+    keys: list[str] = [link_key(Path(result.file_path).resolve().as_uri(), base_dir)]
+    if result.source is not None and result.source.doi:
+        keys.append(link_key(f"{DOI_RESOLVER}{result.source.doi}", base_dir))
+    return keys
+
+
+def _index_results(updater: SheetUpdater, base_dir: Path) -> dict[str, int]:
+    column: int | None = updater.find_column({labels.file for labels in LABELS_BY_LANGUAGE.values()})
+    index: dict[str, int] = {}
+    for row in updater.data_rows() if column is not None else ():
+        cell = updater.sheet.cell(row=row, column=column) # type: ignore
+        target: str | None = cell.hyperlink.target if cell.hyperlink is not None else None
+        if target or cell.value:
+            index.setdefault(link_key(target or str(cell.value), base_dir), row)
+    return index
+
+
+def _write_result(updater: SheetUpdater, result: ArticleResult, config: AppConfig, labels: Labels, row: int | None) -> int:
+    values: list[CellValue] = build_row(result, config, labels)
+    link: str = _file_link(result)
+    if link.startswith(DOI_RESOLVER):
+        values[-1] = link
+    links: dict[str, str] = {labels.file: link}
     # Elsevier requires a displayed CiteScore to link to the title's Scopus page.
-    if labels.citescore in headers and result.source is not None and result.source.scopus_url:
-        citescore_cell = row_cells[headers.index(labels.citescore)]
-        citescore_cell.hyperlink = result.source.scopus_url # type: ignore
-        citescore_cell.font = LINK_FONT
+    if result.source is not None and result.source.scopus_url:
+        links[labels.citescore] = result.source.scopus_url
+    return updater.write(values, row=row, fill=FLAG_FILL if result.flags else None, links=links, link_font=LINK_FONT)
 
 
-def fill_results_sheet(sheet: Worksheet, results: list[ArticleResult], config: AppConfig, labels: Labels) -> None:
+def update_results(workbook: Workbook, results: list[ArticleResult], config: AppConfig, labels: Labels, base_dir: Path,
+                   is_changed: Callable[[str], bool]) -> int:
+    """Add the articles missing from the accepted and rejected sheets and rewrite those assessed again.
+
+    Args:
+        workbook: The workbook to change.
+        results: Results that must be in it.
+        config: Current screening configuration.
+        labels: Labels of the output language.
+        base_dir: Folder of the workbook, for relative links.
+        is_changed: Tells from a result's timestamp whether it is newer than the workbook.
+
+    Returns:
+        Number of articles in both sheets, those from earlier runs included.
+    """
     headers: list[str] = build_headers(config, labels)
-    sheet.append(headers)
-    style_header(sheet)
+    updaters: dict[bool, SheetUpdater] = {
+        accepted: SheetUpdater(get_or_create_sheet(workbook, name), headers, lambda header: _column_width(header, labels))
+        for accepted, name in ((True, ACCEPTED_SHEET), (False, REJECTED_SHEET))
+    }
+    rows: dict[bool, dict[str, int]] = {accepted: _index_results(item, base_dir) for accepted, item in updaters.items()}
+
     for result in results:
-        _append_result(sheet, result, config, labels, headers)
-        
-    for index, header in enumerate(headers, start=1):
-        sheet.column_dimensions[get_column_letter(index)].width = _column_width(header, labels)
-    sheet.freeze_panes = "B2"
-    sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{sheet.max_row}"
+        keys: list[str] = _result_keys(result, base_dir)
+        # The first match wins, so a workbook with a duplicated row stays usable.
+        found: tuple[bool, int] | None = next(
+            ((accepted, index[key]) for accepted, index in rows.items() for key in keys if key in index), None
+        )
+        if found is not None and not is_changed(result.processed_at):
+            continue
+        target: bool = is_accepted(result, config)
+        if found is not None and found[0] == target:
+            _write_result(updaters[target], result, config, labels, found[1])
+            continue
+        row: int = _write_result(updaters[target], result, config, labels, None)
+        rows[target] |= dict.fromkeys(keys, row)
+        if found is not None:
+            previous, old_row = found
+            updaters[target].write_extra(row, updaters[previous].read_extra(old_row), DEFAULT_COLUMN_WIDTH)
+            updaters[previous].remove(old_row)
+            rows[previous] = {key: number for key, number in rows[previous].items() if number != old_row}
+    total: int = sum(item.row_count for item in updaters.values())
+    for item in updaters.values():
+        item.finish()
+    return total
 
 
 def describe_source_check(config: AppConfig) -> str:
@@ -231,16 +274,16 @@ def project_rows(config: AppConfig) -> list[tuple[str, CellValue]]:
     ]
 
 
-def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, results: list[ArticleResult]) -> None:
-    rows: list[tuple[str, CellValue]] = [
-        ("Generated at", datetime.now().isoformat(timespec="seconds")),
+def build_run_info(config: AppConfig, run: RunSummary, article_count: int) -> list[tuple[str, CellValue]]:
+    return [
+        (GENERATED_AT, datetime.now().isoformat(timespec="seconds")),
         ("Run started at", run.started_at.isoformat(timespec="seconds")),
         ("Model", config.llm.model),
         ("Engine", config.llm.provider.value),
         ("LLM base URL", config.llm.base_url or '-'),
         ("Article format", config.input.format.value),
         ("Articles directory", str(config.articles_dir)),
-        ("Articles in workbook", len(results)),
+        ("Articles in workbook", article_count),
         ("Assessed in this run", run.processed),
         ("Taken from cache", run.from_cache),
         ("Rejected by the source filter (this run)", run.screened_out),
@@ -252,35 +295,14 @@ def fill_run_info_sheet(sheet: Worksheet, config: AppConfig, run: RunSummary, re
         *project_rows(config),
         *((f"ERROR: {article_id}", message) for article_id, message in run.errors.items())
     ]
-    for key, value in rows:
-        sheet.append([key, value])
-    for row in sheet.iter_rows():
-        row[0].font = Font(bold=True)
-        for cell in row:
-            cell.alignment = WRAP
-    sheet.column_dimensions['A'].width = RUN_INFO_KEY_WIDTH
-    sheet.column_dimensions['B'].width = RUN_INFO_VALUE_WIDTH
 
 
-def write_workbook(output_file: Path, results: list[ArticleResult], config: AppConfig, run: RunSummary) -> None:
-    """Write accepted / rejected / _run_info sheets; rows are sorted by title."""
+def write_workbook(existing: Path, output_file: Path, results: list[ArticleResult], config: AppConfig, run: RunSummary, *, should_refresh: bool = False) -> None:
+    """Add the results to the accepted / rejected sheets and the run to _run_info; new rows are sorted by title."""
     labels: Labels = get_labels(config.output_language)
     ordered: list[ArticleResult] = sorted(results, key=lambda item: result_title(item).lower())
-    workbook = Workbook()
-    accepted_sheet: Worksheet = workbook.active # type: ignore
-    accepted_sheet.title = ACCEPTED_SHEET
-    
-    fill_results_sheet(
-        accepted_sheet, [r for r in ordered if is_accepted(r, config)], config, labels
-    )
-    
-    fill_results_sheet(
-        workbook.create_sheet(REJECTED_SHEET),
-        [r for r in ordered if not is_accepted(r, config)],
-        config,
-        labels
-    )
-    
-    fill_run_info_sheet(workbook.create_sheet(RUN_INFO_SHEET), config, run, results)
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_file)
+    workbook: Workbook = open_workbook(existing)
+    is_changed: Callable[[str], bool] = make_change_check(workbook, should_refresh=should_refresh)
+    count: int = update_results(workbook, ordered, config, labels, existing.parent, is_changed)
+    append_run_info(get_or_create_sheet(workbook, RUN_INFO_SHEET), build_run_info(config, run, count))
+    save_atomically(workbook, output_file)

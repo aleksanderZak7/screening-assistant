@@ -318,7 +318,7 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
         stop_after: Annotated[ResearchStage | None, typer.Option("--stop-after", help="Research mode: last step to run.")] = None,
         refresh_search: Annotated[bool, typer.Option("--refresh-search", help="Research mode: search Scopus again instead of reusing the saved search.")] = False,
         verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
-    """Assess the articles one by one and write the Excel workbook."""
+    """Assess the articles one by one and add them to the Excel workbook."""
     configure_logging(console, is_verbose=verbose)
     config_file: ConfigFile = _load_or_exit(config_path)
     config: AppConfig = config_file.screening
@@ -365,7 +365,7 @@ def run(config_path: ConfigArgument = DEFAULT_CONFIG_PATH,
 
 @app.command("rebuild-excel")
 def rebuild_excel(config_path: ConfigArgument = DEFAULT_CONFIG_PATH) -> None:
-    """Rebuild the workbook from stored results without calling the LLM."""
+    """Rewrite the rows of the current articles from stored results without calling the LLM; other rows stay."""
     configure_logging(console)
     config_file: ConfigFile = _load_or_exit(config_path)
     config: AppConfig = config_file.screening
@@ -378,7 +378,7 @@ def rebuild_excel(config_path: ConfigArgument = DEFAULT_CONFIG_PATH) -> None:
             console.print("[yellow]Nothing stored for this Scopus query yet - use the run command first.[/yellow]")
             raise typer.Exit(code=EXIT_USAGE_ERROR)
     else:
-        written = save_workbook(config, repository, RunSummary(started_at=datetime.now()))
+        written = save_workbook(config, repository, RunSummary(started_at=datetime.now()), should_refresh=True)
     console.print(f"Workbook written: [bold]{written}[/bold]")
 
 

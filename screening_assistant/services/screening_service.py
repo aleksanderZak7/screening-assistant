@@ -165,7 +165,7 @@ class ScreeningService:
             self.on_progress(article_id, status)
 
     async def run(self, options: RunOptions) -> RunSummary:
-        """Assess every selected article sequentially, then (re)write the workbook from all stored results.
+        """Assess every selected article sequentially, then add the results to the workbook.
 
         With source checking enabled, each article's source is looked up first; an article whose DOI is confirmed
         and whose source fails the filter is rejected without calling the model. A used-up limit ends the run
