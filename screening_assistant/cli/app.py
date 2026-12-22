@@ -66,7 +66,7 @@ CANDIDATE_STYLES: dict[CandidateStatus, str] = {
     CandidateStatus.PRESCREENED: "green",
     CandidateStatus.DOWNLOADED: "green",
     CandidateStatus.ACCEPTED: "bold green",
-    CandidateStatus.REJECTED: "yellow",
+    CandidateStatus.REJECTED: "red",
     CandidateStatus.EXCLUDED: "yellow",
     CandidateStatus.NO_PDF: "yellow",
     CandidateStatus.DOWNLOAD_FAILED: "red",
@@ -75,7 +75,7 @@ CANDIDATE_STYLES: dict[CandidateStatus, str] = {
 }
 STATUS_STYLES: dict[ArticleStatus, str] = {
     ArticleStatus.ACCEPTED: "[green]accepted[/green]",
-    ArticleStatus.REJECTED: "[yellow]rejected[/yellow]",
+    ArticleStatus.REJECTED: "[red]rejected[/red]",
     ArticleStatus.FAILED: "[red]error[/red]",
     ArticleStatus.CACHED: "[dim]cached[/dim]"
 }
