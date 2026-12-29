@@ -37,7 +37,7 @@ class PdfDownloader(Protocol):
 def pdf_file_name(doi: str) -> str:
     """Readable file name of a DOI; the hash keeps DOIs that differ only in replaced characters apart."""
     readable: str = UNSAFE_FILENAME_CHARS.sub('_', doi)[:MAX_NAME_CHARS]
-    return f"{readable}_{hashlib.sha256(doi.encode("utf-8")).hexdigest()[:NAME_HASH_LENGTH]}.pdf"
+    return f"{readable}_{hashlib.sha256(doi.encode()).hexdigest()[:NAME_HASH_LENGTH]}.pdf"
 
 
 def read_pdf(path: Path) -> Document | DownloadFailure:
