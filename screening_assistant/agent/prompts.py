@@ -28,7 +28,7 @@ def get_not_stated_marker(language: str) -> str:
     return NOT_STATED_MARKERS.get(language, NOT_STATED_MARKERS[DEFAULT_LANGUAGE])
 
 
-def _format_bullets(items: tuple[str, ...]) -> str:
+def format_bullets(items: tuple[str, ...]) -> str:
     if not items:
         return "- (none specified)"
     return '\n'.join(f"- {item}" for item in items)
@@ -54,10 +54,10 @@ the WHOLE article carefully and judge whether it fits the project's topic and ca
 Topic: {config.project.topic}{description}
 
 Inclusion criteria (all relevant ones should be met to accept):
-{_format_bullets(config.project.inclusion_criteria)}
+{format_bullets(config.project.inclusion_criteria)}
 
 Exclusion criteria (any one is a reason to reject):
-{_format_bullets(config.project.exclusion_criteria)}
+{format_bullets(config.project.exclusion_criteria)}
 
 # Information to extract (one field per column)
 {_format_columns(config)}

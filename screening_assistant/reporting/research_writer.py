@@ -12,16 +12,15 @@ from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.result import ArticleResult
 from screening_assistant.domain.search_query import extract_search_keywords
-from screening_assistant.domain.source import SourceInfo
 from screening_assistant.reporting.excel_writer import (
     DEFAULT_COLUMN_WIDTH,
     DOI_RESOLVER,
     FLAG_FILL,
-    LINK_FONT,
     NARROW_COLUMN_WIDTH,
     WIDE_COLUMN_WIDTH,
     describe_source_check,
     project_rows,
+    source_cells,
     truncate,
     update_results,
 )
@@ -100,17 +99,6 @@ def _download_columns(download: PdfDownload | None, research_labels: ResearchLab
     return ['\n'.join(lines), ', '.join(access)]
 
 
-def _source_columns(info: SourceInfo | None, labels: Labels) -> list[CellValue]:
-    if info is None:
-        return ['', '', '']
-    citescore: str = f"{info.citescore:.1f} ({info.citescore_year})" if info.citescore is not None else ''
-    return [
-        labels.describe_peer_review(info),
-        citescore,
-        '\n'.join(labels.describe_rank(rank) for rank in info.subject_ranks)
-    ]
-
-
 def build_research_row(candidate: Candidate, search_keywords: str, screening: AppConfig, labels: Labels,
                        research_labels: ResearchLabels) -> list[CellValue]:
     record: ScopusRecord = candidate.record
@@ -129,7 +117,8 @@ def build_research_row(candidate: Candidate, search_keywords: str, screening: Ap
         *_download_columns(candidate.download, research_labels)
     ]
     if screening.source_check.enabled:
-        row.extend(_source_columns(candidate.source, labels))
+        # The type and venue have their own columns in this sheet.
+        row.extend(source_cells(candidate.source, labels)[2:])
         row.append(labels.describe_rejection(candidate.source_rejection) if candidate.source_rejection else '')
     return row
 
@@ -187,8 +176,7 @@ def update_research_sheet(workbook: Workbook, candidates: list[Candidate], query
             build_research_row(candidate, search_keywords, screening, labels, research_labels),
             row=row,
             fill=FLAG_FILL if candidate.status in DROPPED_STATUSES else None,
-            links=_candidate_links(candidate, labels),
-            link_font=LINK_FONT
+            links=_candidate_links(candidate, labels)
         )
     count: int = updater.row_count
     updater.finish()

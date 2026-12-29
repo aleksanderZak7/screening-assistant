@@ -41,10 +41,6 @@ class SubmissionReview:
     problems: tuple[str, ...] = ()
     quote_problems: tuple[str, ...] = ()
 
-    @property
-    def has_problems(self) -> bool:
-        return bool(self.problems or self.quote_problems)
-
     def to_feedback(self) -> str:
         lines: list[str] = [
             "The assessment was NOT accepted. Fix the problems below and call submit_assessment again "

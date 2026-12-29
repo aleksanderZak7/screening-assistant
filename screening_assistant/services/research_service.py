@@ -39,21 +39,6 @@ from screening_assistant.sources.checker import screen_source
 logger: logging.Logger = logging.getLogger(__name__)
 
 
-# Statuses whose steps are looked at again in every run (finished steps are reused); a record without a DOI is final.
-REVIEWED_STATUSES: frozenset[CandidateStatus] = frozenset(
-    {
-        CandidateStatus.FOUND,
-        CandidateStatus.SOURCE_CHECKED,
-        CandidateStatus.SCREENED_OUT,
-        CandidateStatus.PRESCREENED,
-        CandidateStatus.EXCLUDED,
-        CandidateStatus.DOWNLOADED,
-        CandidateStatus.NO_PDF,
-        CandidateStatus.DOWNLOAD_FAILED,
-        CandidateStatus.ACCEPTED,
-        CandidateStatus.REJECTED
-    }
-)
 MAX_CONSECUTIVE_FAILURES: int = 3
 # `run --limit` when it is not given in research mode.
 DEFAULT_KEPT_LIMIT: int = 100
@@ -295,7 +280,8 @@ class ResearchService:
 
     async def _advance(self, candidate: Candidate, summary: ResearchSummary) -> Candidate:
         """Take the candidate through the steps and save it; results of finished steps are reused."""
-        if candidate.status not in REVIEWED_STATUSES:
+        # Every other status is looked at again in each run (finished steps are reused).
+        if candidate.status == CandidateStatus.NO_DOI:
             return candidate
         
         result: Candidate = await self._check_source(candidate)

@@ -18,6 +18,7 @@ GENERATED_AT: str = "Generated at"
 RUN_INFO_KEY_WIDTH: int = 32
 RUN_INFO_VALUE_WIDTH: int = 100
 HEADER_FILL = PatternFill("solid", fgColor="DDE5F0")
+LINK_FONT = Font(color="0563C1", underline="single")
 WRAP = Alignment(wrap_text=True, vertical="top")
 FILE_URI: str = "file:///"
 NETWORK_FILE_URI: str = "file://"
@@ -161,7 +162,7 @@ class SheetUpdater:
         return len(self.data_rows()) - len(self._removed)
 
     def write(self, values: list[CellValue], *, row: int | None = None, fill: PatternFill | None = None,
-              links: dict[str, str] | None = None, link_font: Font | None = None) -> int:
+              links: dict[str, str] | None = None) -> int:
         """Write our columns of a row (a new one by default); other columns of an existing row stay unchanged."""
         number: int = row if row is not None else self._next_row
         if row is None:
@@ -178,7 +179,7 @@ class SheetUpdater:
                 cell.hyperlink = url
                 # Setting a link must not replace the shown text.
                 cell.value = value
-                cell.font = link_font if link_font is not None else Font()
+                cell.font = LINK_FONT
         return number
 
     def read_extra(self, row: int) -> dict[str, Any]:

@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError, field_validator
 
-from screening_assistant.agent.prompts import LANGUAGE_NAMES
+from screening_assistant.agent.prompts import LANGUAGE_NAMES, format_bullets
 from screening_assistant.core.config import Effort, PrescreenConfig
 from screening_assistant.documents.quotes import QuoteIndex, normalize
 from screening_assistant.domain.article import QuoteVerification
@@ -51,10 +51,6 @@ def compute_prescreen_fingerprint(prescreen: PrescreenConfig, language: str) -> 
     return hashlib.sha256(encoded).hexdigest()[:FINGERPRINT_LENGTH]
 
 
-def _bullets(items: tuple[str, ...]) -> str:
-    return '\n'.join(f"- {item}" for item in items) if items else "- (none specified)"
-
-
 def build_prescreen_system_prompt(prescreen: PrescreenConfig, language: str) -> str:
     """The research prompt: fixed rules plus research.prescreen. Identical for every record, so it can be cached."""
     return f"""You prescreen records from a bibliographic database for a literature review. For each record you see \
@@ -65,10 +61,10 @@ assessed in detail later. You do not judge the quality of the study; a later ste
 {prescreen.context.strip() or "(no description given)"}
 
 # Include (include=true) when
-{_bullets(prescreen.accept)}
+{format_bullets(prescreen.accept)}
 
 # Skip (include=false) when
-{_bullets(prescreen.skip)}
+{format_bullets(prescreen.skip)}
 
 # Rules
 - Use only the record. Do not use outside knowledge about the article, its authors or the journal.

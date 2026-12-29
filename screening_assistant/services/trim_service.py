@@ -16,7 +16,6 @@ TEXT_SUFFIX: str = ".md"
 @dataclass(frozen=True)
 class TrimOutcome:
     article_id: str
-    output_path: Path | None
     is_references_removed: bool
     kept_pages: tuple[int, ...] = ()
     error: str | None = None
@@ -36,12 +35,12 @@ def export_trimmed_pdfs(config: AppConfig, output_dir: Path) -> list[TrimOutcome
                 extract_text(trimmed, path.name).text if config.input.format == ArticleFormat.TEXT else None
             )
         except DocumentError as e:
-            outcomes.append(TrimOutcome(article_id, None, False, error=str(e)))
+            outcomes.append(TrimOutcome(article_id, False, error=str(e)))
             continue
         target: Path = output_dir / article_id
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(trimmed.data)
         if text is not None:
             target.with_name(target.name + TEXT_SUFFIX).write_text(text, encoding="utf-8")
-        outcomes.append(TrimOutcome(article_id, target, trimmed.references_removed, trimmed.original_page_numbers))
+        outcomes.append(TrimOutcome(article_id, trimmed.references_removed, trimmed.original_page_numbers))
     return outcomes

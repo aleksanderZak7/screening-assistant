@@ -111,7 +111,6 @@ class ProjectConfig(StrictModel):
 class ColumnConfig(StrictModel):
     name: str
     instruction: str
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     @field_validator("name")
     @classmethod

@@ -5,7 +5,6 @@ The agent keeps its conversation in the chat-completions shape; this module conv
 """
 
 import json
-import logging
 from typing import Any
 
 import anthropic
@@ -15,8 +14,6 @@ from anthropic import AsyncAnthropic
 from screening_assistant.core.config import LlmConfig
 from screening_assistant.core.errors import FatalLlmError, LlmError
 from screening_assistant.llm.messages import PROVIDER_CONTENT_KEY, ChatMessage, ChatResponse, ToolCall, ToolDefinition
-
-logger: logging.Logger = logging.getLogger(__name__)
 
 TRANSIENT_ERROR_RETRIES: int = 4
 # Thinking and long tool inputs (the whole assessment) need room; requests are streamed, so no HTTP timeout risk.

@@ -1,7 +1,6 @@
 """The screening agent: an LLM tool-calling loop over one article, backed by the articles MCP server."""
 
 import json
-import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,8 +30,6 @@ from screening_assistant.llm.messages import (
     tool_message,
     user_message,
 )
-
-logger: logging.Logger = logging.getLogger(__name__)
 
 MODEL_TOOL_NAMES: tuple[str, ...] = ("verify_quote",)
 SUBMIT_REMINDER: str = f"Do not answer in plain text. Call the `{SUBMIT_TOOL_NAME}` tool with the complete assessment."

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import PatternFill
 
 from screening_assistant.core.config import AppConfig
 from screening_assistant.domain.assessment import Assessment, ColumnValue, Decision, Quote
@@ -31,7 +31,6 @@ REJECTED_SHEET: str = "rejected"
 
 EXCEL_CELL_LIMIT: int = 32_000
 FLAG_FILL = PatternFill("solid", fgColor="FFF2CC")
-LINK_FONT = Font(color="0563C1", underline="single")
 WIDE_COLUMN_WIDTH: int = 60
 DEFAULT_COLUMN_WIDTH: int = 45
 NARROW_COLUMN_WIDTH: int = 11
@@ -203,7 +202,7 @@ def _write_result(updater: SheetUpdater, result: ArticleResult, config: AppConfi
     # Elsevier requires a displayed CiteScore to link to the title's Scopus page.
     if result.source is not None and result.source.scopus_url:
         links[labels.citescore] = result.source.scopus_url
-    return updater.write(values, row=row, fill=FLAG_FILL if result.flags else None, links=links, link_font=LINK_FONT)
+    return updater.write(values, row=row, fill=FLAG_FILL if result.flags else None, links=links)
 
 
 def update_results(workbook: Workbook, results: list[ArticleResult], config: AppConfig, labels: Labels, base_dir: Path,
