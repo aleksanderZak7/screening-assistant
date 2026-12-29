@@ -10,8 +10,8 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from screening_assistant.core.config import AppConfig, ArticleFormat
-from screening_assistant.documents.document import compute_file_sha256
 from screening_assistant.domain.result import ArticleResult
+from screening_assistant.repositories.candidate_repository import write_atomically
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -65,20 +65,4 @@ class JsonResultRepository:
             return None
 
     def save(self, result: ArticleResult) -> None:
-        """Write atomically (temporary file + rename) so an interrupted run never leaves a broken entry."""
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        path: Path = self._path_for(result.article_id)
-
-        temporary: Path = path.with_suffix(".tmp")
-        temporary.write_text(result.model_dump_json(indent=2), encoding="utf-8")
-        temporary.replace(path)
-
-
-def is_result_current(repository: ResultRepository, fingerprint: str, article_id: str, path: Path) -> bool:
-    """True when a stored result exists for the same configuration and the same file content."""
-    cached: ArticleResult | None = repository.find(article_id)
-    return (
-        cached is not None
-        and cached.config_fingerprint == fingerprint
-        and cached.file_sha256 == compute_file_sha256(path)
-    )
+        write_atomically(self._path_for(result.article_id), result.model_dump_json(indent=2))

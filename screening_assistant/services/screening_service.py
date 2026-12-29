@@ -29,11 +29,7 @@ from screening_assistant.domain.result import ArticleResult, RunSummary
 from screening_assistant.domain.source import SourceInfo, SourceRejection
 from screening_assistant.llm.client import ChatClient
 from screening_assistant.llm.quota import quota_error
-from screening_assistant.repositories.result_repository import (
-    ResultRepository,
-    compute_config_fingerprint,
-    is_result_current,
-)
+from screening_assistant.repositories.result_repository import ResultRepository, compute_config_fingerprint
 from screening_assistant.services.workbook_service import save_workbook
 from screening_assistant.sources.checker import SourceChecker, screen_source, source_flags
 from screening_assistant.sources.crossref import normalize_doi
@@ -194,10 +190,12 @@ class ScreeningService:
 
     def _is_current(self, article_id: str, path: Path, options: RunOptions) -> ArticleResult | None:
         """The stored result when it can be reused, otherwise None."""
-        if options.should_force or not is_result_current(self.repository, self.fingerprint, article_id, path):
-            return None
-        stored: ArticleResult | None = self.repository.find(article_id)
-        if stored is None:
+        stored: ArticleResult | None = None if options.should_force else self.repository.find(article_id)
+        if (
+            stored is None
+            or stored.config_fingerprint != self.fingerprint
+            or stored.file_sha256 != compute_file_sha256(path)
+        ):
             return None
         # An article rejected by the source filter must be assessed once the filter no longer rejects it.
         if stored.assessment is None and screen_source(stored.source, self.config.source_check) is None:

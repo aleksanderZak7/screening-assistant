@@ -319,6 +319,32 @@ async def test_model_limit_stops_plain_screening_after_the_finished_articles(wri
     assert run_info["Stopped"] == summary.stopped_reason
 
 
+@pytest.mark.parametrize(
+    ("content", "language", "should_force", "expected_cached"),
+    [
+        (b"old", "pl", False, 1),
+        (b"new", "pl", False, 0),
+        (b"old", "en", False, 0),
+        (b"old", "pl", True, 0)
+    ],
+    ids=["unchanged", "file changed", "settings changed", "forced"]
+)
+async def test_plain_screening_reuses_only_a_current_result(write_config: ConfigWriter, screening_section: dict[str, Any], content: bytes,
+                                                            language: str, should_force: bool, expected_cached: int) -> None:
+    config: AppConfig = load_config(write_config({"screening": screening_section})).screening
+    config.articles_dir.mkdir()
+    pdf_path: Path = config.articles_dir / file_name(FIRST)
+    pdf_path.write_bytes(b"old")
+    results = JsonResultRepository(config.resolved_cache_dir)
+    await ScreeningService(config, FakeAssessor(), results).run(RunOptions())
+
+    pdf_path.write_bytes(content)
+    changed: AppConfig = config.model_copy(update={"output_language": language})
+    summary: RunSummary = await ScreeningService(changed, FakeAssessor(), results).run(RunOptions(should_force=should_force))
+
+    assert (summary.from_cache, summary.processed) == (expected_cached, 1 - expected_cached)
+
+
 async def test_claude_code_limit_is_recognised_in_the_full_assessment(config_path: Path, config_file: ConfigFile, tmp_path: Path,
                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     async def run(command: list[str], prompt: str, work_dir: Path, timeout: float) -> CliOutcome:

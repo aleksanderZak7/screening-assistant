@@ -34,7 +34,7 @@ class SearchSnapshot(BaseModel):
     candidate_ids: tuple[str, ...]
 
 
-def _write_atomically(path: Path, content: str) -> None:
+def write_atomically(path: Path, content: str) -> None:
     """Temporary file + rename, so an interrupted run never leaves a broken entry."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path = path.with_suffix(".tmp")
@@ -72,7 +72,7 @@ class JsonCandidateRepository:
         return candidate if candidate.candidate_id == candidate_id else None
 
     def save(self, candidate: Candidate) -> None:
-        _write_atomically(self._candidate_path(candidate.candidate_id), candidate.model_dump_json(indent=2))
+        write_atomically(self._candidate_path(candidate.candidate_id), candidate.model_dump_json(indent=2))
 
     def find_snapshot(self, query: str) -> SearchSnapshot | None:
         path: Path = self._snapshot_path(query)
@@ -85,7 +85,7 @@ class JsonCandidateRepository:
             return None
 
     def save_snapshot(self, snapshot: SearchSnapshot) -> None:
-        _write_atomically(self._snapshot_path(snapshot.query), snapshot.model_dump_json(indent=2))
+        write_atomically(self._snapshot_path(snapshot.query), snapshot.model_dump_json(indent=2))
 
 
 def research_cache_dir(screening_cache_dir: Path) -> Path:
