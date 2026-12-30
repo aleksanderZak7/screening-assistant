@@ -165,8 +165,10 @@ def _build_source_checker(config: AppConfig) -> SourceChecker | None:
     return SourceChecker(config.source_check, scopus_api_key)
 
 
-def _print_candidate(candidate: Candidate) -> None:
+def _print_candidate(candidate: Candidate, is_assessed_now: bool) -> None:
     text: str = ENGLISH_RESEARCH.status_texts[candidate.status]
+    if candidate.status in (CandidateStatus.ACCEPTED, CandidateStatus.REJECTED) and not is_assessed_now:
+        text += " (already assessed)"
     style: str = CANDIDATE_STYLES.get(candidate.status, "dim")
     console.print(f"\t[{style}]{text}[/{style}]\t{candidate.candidate_id}")
 

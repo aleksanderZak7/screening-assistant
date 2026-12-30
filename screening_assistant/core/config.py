@@ -166,6 +166,7 @@ class ResearchConfig(StrictModel):
     enabled: bool = False
     query: str = ''
     prescreen: PrescreenConfig = Field(default_factory=PrescreenConfig)
+    recheck_on_change: bool = False
     output_file: Path = DEFAULT_RESEARCH_OUTPUT_FILE
     openalex_api_key: str | None = None
     max_pdf_mb: float = Field(default=DEFAULT_MAX_PDF_MB, gt=0)

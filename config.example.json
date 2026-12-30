@@ -17,6 +17,7 @@
     },
     "output_file": "./output/research.xlsx",
     "openalex_api_key": "",
+    "recheck_on_change": false,
     "max_pdf_mb": 50
   },
 

@@ -68,7 +68,8 @@ class SourceVerifier(Protocol):
     async def check(self, doi: str | None, first_pages_text: str, *, is_doi_trusted: bool = False) -> SourceInfo: ...
 
 
-ProgressCallback = Callable[[Candidate], None]
+# Called with the candidate and whether it was assessed in this run.
+ProgressCallback = Callable[[Candidate, bool], None]
 
 
 @dataclass(frozen=True)
@@ -258,11 +259,15 @@ class ResearchService:
         """
         candidate_id: str = candidate.candidate_id
         scan.visited_ids.append(candidate_id)
+        is_assessing: bool = self.screener is not None and self.screener.assessor is not None
         assessed_before: int = summary.assessed
         try:
             updated: Candidate = await self._advance(candidate, summary)
             scan.consecutive_failures = 0
-            is_new: bool = candidate.status not in summary.kept_statuses or summary.assessed > assessed_before
+            # An interrupted run leaves an accepted article with an earlier status, so only an assessment makes it new.
+            is_new: bool = (
+                summary.assessed > assessed_before if is_assessing else candidate.status not in summary.kept_statuses
+            )
             
             if is_new and updated.status in summary.kept_statuses:
                 summary.kept += 1
@@ -270,7 +275,7 @@ class ResearchService:
             if updated != candidate:
                 summary.processed += 1
                 if self.on_progress is not None:
-                    self.on_progress(updated)
+                    self.on_progress(updated, summary.assessed > assessed_before)
         except FatalLlmError:
             raise
         except (LlmError, ArticleProcessingError, DocumentError, DownloadError) as e:
@@ -289,7 +294,9 @@ class ResearchService:
         result: Candidate = await self._check_source(candidate)
         if result.status == CandidateStatus.SOURCE_CHECKED:
             decision: PrescreenDecision | None = result.prescreen
-            if self.prescreener is not None and (decision is None or decision.fingerprint != self.prescreener.fingerprint):
+            if self.prescreener is not None and (
+                decision is None or (self.research.recheck_on_change and decision.fingerprint != self.prescreener.fingerprint)
+            ):
                 # Saved first, so the source is not checked again when the decision fails.
                 self.repository.save(result)
                 decision = await self.prescreener.decide(result)
@@ -319,7 +326,7 @@ class ResearchService:
         # Saved first, so the PDF is used by the next run when the assessment fails or stops.
         self.repository.save(result)
         if self.on_progress is not None:
-            self.on_progress(result)
+            self.on_progress(result, False)
         assessed: ArticleResult = await self.screener.assess(result)
         summary.assessed += 1
         summary.assessment_prompt_tokens += assessed.usage.prompt_tokens
