@@ -30,7 +30,7 @@ class CandidateStatus(StrEnum):
     REJECTED = "rejected"
 
 
-# Articles that passed the steps done so far; only these count towards `run --limit`.
+# Articles that passed the steps done so far with the full assessment only ACCEPTED counts towards `run --limit`.
 KEPT_STATUSES: frozenset[CandidateStatus] = frozenset(
     {
         CandidateStatus.SOURCE_CHECKED,
@@ -94,9 +94,9 @@ class ResearchSummary:
     is_from_snapshot: bool = False
     processed: int = 0
     limit: int = 0
-    # Articles that got through the last step in this run; `limit` applies to these.
+    # Articles accepted in this run (without the full assessment: that got through the last step) - `limit` applies to these.
     kept: int = 0
-    # Articles waiting for a later step of this run do not count, e.g. SOURCE_CHECKED in a run that prescreens
+    # Articles waiting for a later step of this run do not count e.g. SOURCE_CHECKED in a run that prescreens.
     kept_statuses: frozenset[CandidateStatus] = KEPT_STATUSES
     prompt_tokens: int = 0
     completion_tokens: int = 0

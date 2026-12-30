@@ -73,7 +73,7 @@ ProgressCallback = Callable[[Candidate], None]
 
 @dataclass(frozen=True)
 class ResearchOptions:
-    """`limit` is the number of new articles to collect in this run."""
+    """`limit` is the number of new accepted articles, or of those that pass the last step without the full assessment."""
 
     should_refresh_search: bool = False
     limit: int = DEFAULT_KEPT_LIMIT
@@ -146,6 +146,8 @@ class ResearchService:
             summary.kept_statuses -= {CandidateStatus.SOURCE_CHECKED}
         if self.downloader is not None:
             summary.kept_statuses -= {CandidateStatus.SOURCE_CHECKED, CandidateStatus.PRESCREENED}
+        if self.screener is not None and self.screener.assessor is not None:
+            summary.kept_statuses = frozenset({CandidateStatus.ACCEPTED})
         scan: SearchScan = self._start_scan(options)
         
         try:

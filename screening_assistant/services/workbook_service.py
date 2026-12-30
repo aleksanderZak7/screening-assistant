@@ -86,7 +86,8 @@ def rebuild_research_workbook(research: ResearchConfig, screening: AppConfig, ca
         started_at=datetime.now(),
         searched_at=snapshot.searched_at,
         total_results=snapshot.total_results,
-        is_from_snapshot=True
+        is_from_snapshot=True,
+        kept_statuses=frozenset({CandidateStatus.ACCEPTED})
     )
     summary.status_counts.update(candidate.status for candidate in stored)
     return save_research_workbook(research, screening, stored, collect_candidate_results(stored, results), summary, should_refresh=True)
