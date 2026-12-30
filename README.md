@@ -105,6 +105,7 @@ Used only when `enabled` is `true`; the whole process is described in [Research 
 | `enabled` | `true` switches to research mode: `screening.articles_dir` is ignored and the PDFs are kept, one at a time, in a `temp` folder next to `config.json` |
 | `query` | Scopus advanced-search query, e.g. `TITLE-ABS-KEY(...) AND PUBYEAR > 2018` (required when enabled) |
 | `prescreen` | `context`, `accept` and `skip`: what the research agent accepts or skips from the title, keywords and abstract (at least one must be filled in) |
+| `recheck_on_change` | `true` prescreens the stored records again after `prescreen` or `output_language` changes; `false` (default) keeps their decisions and uses the new rules only for records without one |
 | `output_file` | workbook of research mode (default `output/research.xlsx`) |
 | `openalex_api_key` | OpenAlex key for PDF downloads (or `OPENALEX_API_KEY`) |
 | `max_pdf_mb` | largest PDF that is downloaded (default 50) |
@@ -254,10 +255,10 @@ A short rate limit is waited out. When a daily, weekly or subscription limit is 
 ### Good to know
 
 - Results of every step are stored in `cache/research` next to `screening.output_file`, so nothing is searched, decided, downloaded or assessed twice.
-- Changing `prescreen` decides on the stored records again. Changing `project`, `columns`, `input.format` or the model assesses the articles again, which downloads their PDFs again.
+- Changing `prescreen` affects only records without a decision, unless `recheck_on_change` is `true`. Changing `project`, `columns`, `input.format` or the model assesses the articles again, which downloads their PDFs again.
 - Changed `source_check` rules are applied to the stored records by the next `run`, without new lookups.
 - OpenAlex sometimes has a preprint instead of the published version. Such an article is flagged; the source filter still uses the record from Scopus.
-- "No open-access PDF" and "download failed" are final; the program does not ask again. You can get such an article yourself and assess it with research mode off.
+- "No open-access PDF" and "download failed" are final; the program does not ask again. You can get such an article yourself and assess it with research mode off. When both modes use the same `cache_dir`, the next research run finds that assessment by the DOI and does not assess the article again.
 - Records are processed one at a time.
 
 ## Engines
