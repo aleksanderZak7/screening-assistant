@@ -23,6 +23,7 @@ from screening_assistant.domain.candidate import Candidate, CandidateStatus, Res
 from screening_assistant.domain.download import PdfDownload
 from screening_assistant.domain.prescreen import PrescreenDecision
 from screening_assistant.domain.result import ArticleResult, FlagCode, RunSummary, TokenUsage
+from screening_assistant.domain.source import SourceInfo
 from screening_assistant.llm.quota import quota_error
 from screening_assistant.repositories.candidate_repository import JsonCandidateRepository, research_cache_dir
 from screening_assistant.repositories.result_repository import JsonResultRepository
@@ -151,7 +152,8 @@ async def _run(config_file: ConfigFile, assessor: FakeAssessor | None, downloade
         research=config_file.research, screening=screening, searcher=FakeSearcher(),
         repository=_candidates(config_file), prescreener=FakePrescreener(),
         downloader=downloader or FakeDownloader(screening.articles_dir),
-        screener=CandidateScreener(screening, _results(config_file), assessor, should_force=should_force)
+        screener=CandidateScreener(screening, _results(config_file), assessor, should_force=should_force),
+        on_progress=cli._print_candidate
     )
     return await service.run(ResearchOptions(limit=limit))
 
@@ -208,6 +210,45 @@ async def test_failed_article_does_not_use_up_the_limit(config_file: ConfigFile)
     assessor = FakeAssessor(failing=(FIRST,))
     summary: ResearchSummary = await _run(config_file, assessor, limit=1)
     assert (assessor.assessed, summary.kept) == ([file_name(SECOND)], 1)
+
+
+async def test_accepted_article_with_a_lost_status_is_not_reported_or_counted_as_new(config_file: ConfigFile, capsys: pytest.CaptureFixture[str]) -> None:
+    await _run(config_file, FakeAssessor(), limit=1)
+    repository: JsonCandidateRepository = _candidates(config_file)
+    accepted: Candidate | None = repository.find(FIRST)
+    
+    assert accepted is not None
+    repository.save(accepted.model_copy(update={"status": CandidateStatus.SOURCE_CHECKED}))
+    capsys.readouterr()
+
+    assessor = FakeAssessor()
+    summary: ResearchSummary = await _run(config_file, assessor, limit=1)
+    printed: list[str] = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    assert (assessor.assessed, summary.kept, summary.total_kept) == ([file_name(SECOND)], 1, 2)
+    assert [line.rsplit(maxsplit=1)[0] for line in printed] == ["accepted (already assessed)", "PDF downloaded", "accepted"]
+
+
+@pytest.mark.parametrize("should_force", [False, True])
+async def test_article_added_from_a_folder_is_recognised_by_its_doi(config_file: ConfigFile, tmp_path: Path, should_force: bool) -> None:
+    folder: Path = tmp_path / "own"
+    folder.mkdir()
+    (folder / "own.pdf").write_bytes(b"own")
+    config: AppConfig = config_file.screening.model_copy(
+        update={"articles_dir": folder, "output_file": config_file.research.output_file}
+    )
+    results: JsonResultRepository = _results(config_file)
+    await ScreeningService(config, FakeAssessor(reported_doi=FIRST), results).run(RunOptions())
+    stored: ArticleResult | None = results.find("own.pdf")
+    assert stored is not None
+    results.save(stored.model_copy(update={"source": SourceInfo(doi=FIRST, is_doi_confirmed=True)}))
+
+    assessor = FakeAssessor(reported_doi=FIRST if should_force else None)
+    summary: ResearchSummary = await _run(config_file, assessor, limit=1, should_force=should_force)
+
+    assert assessor.assessed == [file_name(FIRST if should_force else SECOND)]
+    assert summary.kept == 1
+    links: list[Any] = [row[-1].hyperlink.target for row in _workbook(config_file)["accepted"].iter_rows(min_row=2)] # type: ignore
+    assert len(links) == (1 if should_force else 2)
 
 
 async def test_second_run_neither_downloads_nor_assesses(config_file: ConfigFile) -> None:

@@ -7,7 +7,7 @@ from typing import Any, Self
 import pytest
 from openpyxl import load_workbook
 
-from screening_assistant.core.config import ConfigFile, load_config
+from screening_assistant.core.config import ConfigFile, ResearchConfig, load_config
 from screening_assistant.core.errors import DownloadError, FatalLlmError, LlmError, QuotaExceededError
 from screening_assistant.domain.candidate import Candidate, CandidateStatus, ResearchSummary, ScopusRecord
 from screening_assistant.domain.download import DownloadFailure, PdfDownload
@@ -155,6 +155,11 @@ def config_file(write_config: ConfigWriter, screening_section: dict[str, Any]) -
         "enabled": True, "query": QUERY, "output_file": "output/research.xlsx"
     }
     return load_config(write_config({"research": research, "screening": screening}))
+
+
+def _with_recheck(config_file: ConfigFile) -> ConfigFile:
+    research: ResearchConfig = config_file.research.model_copy(update={"recheck_on_change": True})
+    return config_file.model_copy(update={"research": research})
 
 
 def _service(config_file: ConfigFile, searcher: FakeSearcher, checker: FakeChecker | None,
@@ -321,7 +326,7 @@ async def test_prescreen_decides_only_on_records_that_pass_the_source_check(conf
     assert (summary.prompt_tokens, summary.completion_tokens) == (10, 2)
 
 
-async def test_stored_decisions_are_reused_until_the_criteria_change(config_file: ConfigFile) -> None:
+async def test_stored_decisions_are_reused_until_a_recheck_is_configured(config_file: ConfigFile) -> None:
     records: list[ScopusRecord] = _good_records(2)
     skipped: tuple[str, ...] = (f"{GOOD_DOI}.2",)
     await _service(config_file, FakeSearcher(records), FakeChecker(), FakePrescreener(skipped=skipped)).run(ResearchOptions())
@@ -335,7 +340,11 @@ async def test_stored_decisions_are_reused_until_the_criteria_change(config_file
 
     checker = FakeChecker()
     changed = FakePrescreener(fingerprint="v2")
-    redone: ResearchSummary = await _service(config_file, FakeSearcher(records), checker, changed).run(ResearchOptions())
+    kept: ResearchSummary = await _service(config_file, FakeSearcher(records), checker, changed).run(ResearchOptions())
+    assert changed.decided == []
+    assert kept.processed == 0
+
+    redone: ResearchSummary = await _service(_with_recheck(config_file), FakeSearcher(records), checker, changed).run(ResearchOptions())
     assert len(changed.decided) == 2
     assert checker.checked == []
     assert redone.status_counts[CandidateStatus.PRESCREENED] == 2
@@ -527,7 +536,7 @@ async def test_changed_criteria_decide_again_without_a_second_download(config_fi
 
     later = FakeDownloader(files=downloader.files)
     summary: ResearchSummary = await _download_run(
-        config_file, later, count=2, prescreener=FakePrescreener(fingerprint="v2", skipped=(first,))
+        _with_recheck(config_file), later, count=2, prescreener=FakePrescreener(fingerprint="v2", skipped=(first,))
     )
 
     assert later.fetched == []
