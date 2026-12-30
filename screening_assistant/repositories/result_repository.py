@@ -39,6 +39,8 @@ def compute_config_fingerprint(config: AppConfig) -> str:
 class ResultRepository(Protocol):
     def find(self, article_id: str) -> ArticleResult | None: ...
 
+    def find_all(self) -> list[ArticleResult]: ...
+
     def save(self, result: ArticleResult) -> None: ...
 
 
@@ -53,7 +55,14 @@ class JsonResultRepository:
         return self.cache_dir / f"{safe_name}.json"
 
     def find(self, article_id: str) -> ArticleResult | None:
-        path: Path = self._path_for(article_id)
+        return self._read(self._path_for(article_id))
+
+    def find_all(self) -> list[ArticleResult]:
+        found: list[ArticleResult | None] = [self._read(path) for path in sorted(self.cache_dir.glob("*.pdf.json"))]
+        return [result for result in found if result is not None]
+
+    @staticmethod
+    def _read(path: Path) -> ArticleResult | None:
         try:
             return ArticleResult.model_validate_json(path.read_text(encoding="utf-8"))
 

@@ -1,6 +1,7 @@
 """The last step of research mode: the full assessment of a downloaded article with the screening engine."""
 
 import logging
+from functools import cached_property
 from pathlib import Path
 
 from screening_assistant.core.config import AppConfig
@@ -41,15 +42,29 @@ class CandidateScreener:
         self.fingerprint: str = compute_config_fingerprint(screening)
 
     def find_current(self, candidate: Candidate) -> ArticleResult | None:
-        """The stored result for the same PDF and the same screening settings (None with --force)."""
-        download: PdfDownload | None = candidate.download
-        if download is None or download.file_name is None or (self.should_force and self.assessor is not None):
+        """The stored result for the same PDF and the same screening settings (None with --force).
+
+        A candidate without a PDF may have been assessed from a file the user added, so it is looked up by its DOI.
+        """
+        if self.should_force and self.assessor is not None:
             return None
+        download: PdfDownload | None = candidate.download
+        if download is None or download.file_name is None:
+            return self._current_by_doi.get(candidate.record.doi or '')
         stored: ArticleResult | None = self.results.find(download.file_name)
         if stored is None or stored.assessment is None:
             return None
         is_current: bool = stored.config_fingerprint == self.fingerprint and stored.file_sha256 == download.sha256
         return stored if is_current else None
+
+    @cached_property
+    def _current_by_doi(self) -> dict[str, ArticleResult]:
+        return {
+            normalize_doi(result.source.doi): result
+            for result in self.results.find_all()
+            if result.assessment is not None and result.config_fingerprint == self.fingerprint
+            and result.source is not None and result.source.doi and result.source.is_doi_confirmed
+        }
 
     async def assess(self, candidate: Candidate) -> ArticleResult:
         """Assess the downloaded PDF, store the result with the source found by research, delete the PDF.

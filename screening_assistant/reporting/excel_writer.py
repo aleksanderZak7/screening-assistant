@@ -25,6 +25,7 @@ from screening_assistant.reporting.sheet_updater import (
     save_atomically,
 )
 from screening_assistant.sources.checker import screen_source
+from screening_assistant.sources.crossref import normalize_doi
 
 ACCEPTED_SHEET: str = "accepted"
 REJECTED_SHEET: str = "rejected"
@@ -175,14 +176,19 @@ def _file_link(result: ArticleResult) -> str:
 
 
 def _result_keys(result: ArticleResult, base_dir: Path) -> list[str]:
-    """How the article's row can be recognised: by its file, or by its DOI link once the PDF is gone."""
+    """How the article's row can be recognised: by its file or by its DOI."""
     keys: list[str] = [link_key(Path(result.file_path).resolve().as_uri(), base_dir)]
-    if result.source is not None and result.source.doi:
-        keys.append(link_key(f"{DOI_RESOLVER}{result.source.doi}", base_dir))
+    doi: str | None = result.source.doi if result.source is not None else None
+    if not doi and result.assessment is not None:
+        doi = result.assessment.doi
+    if doi:
+        keys.append(link_key(f"{DOI_RESOLVER}{normalize_doi(doi)}", base_dir))
     return keys
 
 
 def _index_results(updater: SheetUpdater, base_dir: Path) -> dict[str, int]:
+    """Row of every article by its file link and by its DOI."""
+    doi_column: int | None = updater.find_column({labels.doi for labels in LABELS_BY_LANGUAGE.values()})
     column: int | None = updater.find_column({labels.file for labels in LABELS_BY_LANGUAGE.values()})
     index: dict[str, int] = {}
     for row in updater.data_rows() if column is not None else ():
@@ -190,6 +196,9 @@ def _index_results(updater: SheetUpdater, base_dir: Path) -> dict[str, int]:
         target: str | None = cell.hyperlink.target if cell.hyperlink is not None else None
         if target or cell.value:
             index.setdefault(link_key(target or str(cell.value), base_dir), row)
+        doi: object = updater.sheet.cell(row=row, column=doi_column).value if doi_column is not None else None
+        if doi:
+            index.setdefault(link_key(f"{DOI_RESOLVER}{normalize_doi(str(doi))}", base_dir), row)
     return index
 
 
