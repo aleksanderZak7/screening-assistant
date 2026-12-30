@@ -1,4 +1,4 @@
-"""The default of `run --limit`: 100 new articles in research mode, every PDF in plain screening."""
+"""The default of `run --limit`: 100 in research mode, every PDF in plain screening."""
 
 from datetime import datetime
 from pathlib import Path
@@ -16,8 +16,7 @@ from tests.conftest import ConfigWriter
 
 
 @pytest.mark.parametrize(("arguments", "expected"), [([], 100), (["--limit", '5'], 5), (["--limit", "250"], 250)])
-def test_research_limit(arguments: list[str], expected: int, write_config: ConfigWriter, screening_section: dict[str, Any],
-                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_research_limit(arguments: list[str], expected: int, write_config: ConfigWriter, screening_section: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     received: list[ResearchOptions] = []
 
     async def fake_research(*args: Any) -> ResearchSummary:
@@ -34,10 +33,8 @@ def test_research_limit(arguments: list[str], expected: int, write_config: Confi
     assert [options.limit for options in received] == [expected]
 
 
-def test_plain_screening_has_no_default_limit(write_config: ConfigWriter, screening_section: dict[str, Any],
-                                              monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plain_screening_has_no_default_limit(write_config: ConfigWriter, screening_section: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     received: list[RunOptions] = []
-
     async def fake_run(self: ScreeningService, options: RunOptions) -> RunSummary:
         received.append(options)
         return RunSummary(started_at=datetime.now())
@@ -51,8 +48,7 @@ def test_plain_screening_has_no_default_limit(write_config: ConfigWriter, screen
     assert [options.limit for options in received] == [None]
 
 
-def test_download_needs_an_openalex_key(write_config: ConfigWriter, screening_section: dict[str, Any],
-                                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_download_needs_an_openalex_key(write_config: ConfigWriter, screening_section: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SCOPUS_API_KEY", "test")
     monkeypatch.setenv("OPENALEX_API_KEY", '')
     research: dict[str, Any] = {"enabled": True, "query": "TITLE(x)", "prescreen": {"context": "<Description of the review>"}}

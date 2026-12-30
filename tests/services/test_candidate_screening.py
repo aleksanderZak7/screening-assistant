@@ -177,12 +177,12 @@ async def test_downloaded_articles_are_assessed_and_their_pdfs_deleted(config_fi
     assert workbook["rejected"]["A2"].value == f"Title of {file_name(SECOND)}"
 
 
-async def test_limit_counts_rejected_articles_too(config_file: ConfigFile) -> None:
+async def test_limit_counts_only_accepted_articles(config_file: ConfigFile) -> None:
     assessor = FakeAssessor(rejected=(FIRST,))
     summary: ResearchSummary = await _run(config_file, assessor, limit=2)
 
-    assert summary.kept == 2
-    assert assessor.assessed == [file_name(FIRST), file_name(SECOND)]
+    assert (summary.kept, summary.total_kept) == (2, 2)
+    assert assessor.assessed == [file_name(FIRST), file_name(SECOND), file_name(THIRD)]
 
 
 async def test_limit_starts_from_zero_in_every_run_and_includes_waiting_pdfs(config_file: ConfigFile) -> None:
@@ -293,6 +293,8 @@ async def test_rebuild_excel_restores_the_research_workbook(config_path: Path, c
     assert result.exit_code == 0, result.output
     workbook: Workbook = _workbook(config_file)
     assert (workbook["research"].max_row, workbook["accepted"].max_row, workbook["rejected"].max_row) == (4, 3, 2)
+    run_info: dict[Any, Any] = dict(workbook["_run_info"].iter_rows(values_only=True)) # type: ignore
+    assert run_info["Counted for this query so far"] == 2
     assert not config_file.screening.output_file.exists()
 
 
