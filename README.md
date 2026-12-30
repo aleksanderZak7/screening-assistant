@@ -205,11 +205,11 @@ Each record goes through all the steps before the next one starts:
 
 1. In `config.json` set `research.enabled` to `true`, write the `query` (try it in the Scopus advanced search first) and describe in `prescreen` what to look for and what to skip.
 2. Fill in `screening` as usual: `project` and `columns` are used in the full assessment.
-3. Try a few articles and check whether you agree with the decisions:
+3. Run until the first article is accepted and check whether you agree with the decisions. Every article assessed on the way uses tokens; Ctrl+C stops the run and keeps what is finished:
 
 ```powershell
 .venv\Scripts\screening-assistant validate-config
-.venv\Scripts\screening-assistant run --limit 5
+.venv\Scripts\screening-assistant run --limit 1
 ```
 
 4. Run the same command again for the next articles. The limit starts from zero in every run, and articles from earlier runs are not assessed again.
@@ -218,7 +218,7 @@ Each record goes through all the steps before the next one starts:
 
 | Option | Meaning |
 |---|---|
-| `--limit N` | assess N new articles in this run (default 100), whether they are accepted or rejected. PDFs already waiting in `temp` are among them. Articles from earlier runs, records dropped on the way and failed articles do not count. The end of the output shows the number for this run and for the whole query |
+| `--limit N` | stop after N newly accepted articles (default 100). Rejected articles are assessed and stored but do not count, so a run may assess many more than N. PDFs already waiting in `temp` are assessed too. Articles from earlier runs, records dropped on the way and failed articles do not count. The end of the output shows the number for this run and for the whole query |
 | `--stop-after search` | only the search and the source check; `--limit` then counts new records that pass the filter |
 | `--stop-after prescreen` | also the prescreening; useful for tuning `prescreen` before anything is downloaded |
 | `--stop-after download` | also the download; the PDFs stay in `temp` |
