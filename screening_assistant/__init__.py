@@ -1,3 +1,3 @@
 """Screening assistant: an MCP-based LLM agent that assesses scientific articles."""
 
-__version__: str = "1.4.0"
+__version__: str = "1.5.0"
