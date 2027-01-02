@@ -127,7 +127,11 @@ def build_row(result: ArticleResult, config: AppConfig, labels: Labels) -> list[
     assessment: Assessment | None = result.assessment
     source: SourceInfo | None = result.source
     if assessment is not None:
-        identity: list[CellValue] = [assessment.publisher, assessment.year or '', assessment.doi or '']
+        # The PDF may be a preprint with an earlier year and no DOI, so the looked-up data comes first.
+        confirmed: SourceInfo | None = source if source is not None and source.is_doi_confirmed else None
+        year: str = str(confirmed.year) if confirmed and confirmed.year else assessment.year or ''
+        doi: str = confirmed.doi if confirmed and confirmed.doi else assessment.doi or ''
+        identity: list[CellValue] = [assessment.publisher, year, doi]
     else:
         identity = [
             source.venue or '' if source else '',

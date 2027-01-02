@@ -64,7 +64,8 @@ Columns, in this order:
 | Abstract | copied verbatim by the model, verified against the PDF; empty when the article has none | yes |
 | Keywords (article) | the article's own keyword list copied verbatim, verified; empty when it has none | yes |
 | Keywords (agent) | 5-10 keywords the model chooses from the content (methods, domain, task, data) | yes |
-| Publisher, Year, DOI | model (taken from the article) | yes |
+| Publisher | model (taken from the article) | yes |
+| Year, DOI | Crossref, when it knows the article's confirmed DOI; otherwise the model (taken from the article) | yes |
 | Summary | 3-5 sentences on aim, method and main findings | yes |
 | Publication type, Journal / conference, Peer reviewed, CiteScore (Scopus), Rank and percentile in subject area (Scopus) | Crossref and Scopus | when `source_check.enabled` |
 | *one pair per configured column*: `<name>` and `<name> – quotes` | model description + verified quotes | as configured |
